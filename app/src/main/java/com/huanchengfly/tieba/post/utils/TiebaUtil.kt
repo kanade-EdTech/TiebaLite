@@ -9,7 +9,7 @@ import android.content.Intent
 import android.os.Build
 import com.huanchengfly.tieba.post.R
 import com.huanchengfly.tieba.post.receivers.AutoSignAlarm
-import com.huanchengfly.tieba.post.services.OKSignService
+import com.huanchengfly.tieba.post.activities.OKSignActivity
 import com.huanchengfly.tieba.post.toastShort
 import java.util.*
 
@@ -26,7 +26,8 @@ object TiebaUtil {
     fun initAutoSign(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val autoSign = context.appPreferences.autoSign
-        val pendingIntent = PendingIntent.getBroadcast(context, 0, Intent(context, AutoSignAlarm::class.java), 0)
+        val flags = if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0
+        val pendingIntent = PendingIntent.getBroadcast(context, 0, Intent(context, AutoSignAlarm::class.java), flags)
         if (autoSign) {
             val autoSignTimeStr = context.appPreferences.autoSignTime!!
             val time = autoSignTimeStr.split(":".toRegex()).toTypedArray()
@@ -35,9 +36,10 @@ object TiebaUtil {
             val calendar = Calendar.getInstance()
             calendar[Calendar.HOUR_OF_DAY] = hour
             calendar[Calendar.MINUTE] = minute
-            if (calendar.timeInMillis >= System.currentTimeMillis()) {
-                alarmManager.setInexactRepeating(AlarmManager.RTC, calendar.timeInMillis, AlarmManager.INTERVAL_DAY, pendingIntent)
-            }
+            calendar[Calendar.SECOND] = 0
+            calendar[Calendar.MILLISECOND] = 0
+            if (calendar.timeInMillis <= System.currentTimeMillis()) calendar.add(Calendar.DAY_OF_MONTH, 1)
+            alarmManager.setInexactRepeating(AlarmManager.RTC, calendar.timeInMillis, AlarmManager.INTERVAL_DAY, pendingIntent)
         } else {
             alarmManager.cancel(pendingIntent)
         }
@@ -45,16 +47,7 @@ object TiebaUtil {
 
     @JvmStatic
     fun startSign(context: Context) {
-        context.appPreferences.signDay = Calendar.getInstance()[Calendar.DAY_OF_MONTH]
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(Intent(context, OKSignService::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .setAction(OKSignService.ACTION_START_SIGN))
-        } else {
-            context.startService(Intent(context, OKSignService::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .setAction(OKSignService.ACTION_START_SIGN))
-        }
+        context.startActivity(Intent(context, OKSignActivity::class.java))
     }
 
     @JvmStatic

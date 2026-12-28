@@ -13,7 +13,6 @@
 
     <com.huanchengfly.tieba.post.widgets.theme.TintSwipeRefreshLayout
         android:layout_marginBottom="@dimen/thread_bottom_bar_height"
-        app:layout_anchor="@id/appbar"
         android:id="@+id/thread_refresh_view"
         android:layout_width="match_parent"
         android:layout_height="match_parent"

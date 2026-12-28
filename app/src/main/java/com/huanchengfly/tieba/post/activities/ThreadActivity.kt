@@ -20,7 +20,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.widget.Toolbar
 import androidx.recyclerview.widget.RecyclerView
-import androidx.recyclerview.widget.RecyclerView.OnChildAttachStateChangeListener
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import butterknife.BindView
 import cn.jzvd.Jzvd
@@ -35,6 +34,7 @@ import com.huanchengfly.tieba.post.api.models.AgreeBean
 import com.huanchengfly.tieba.post.api.models.CommonResponse
 import com.huanchengfly.tieba.post.api.models.ThreadContentBean
 import com.huanchengfly.tieba.post.api.models.ThreadContentBean.PostListItemBean
+import com.huanchengfly.tieba.post.reading.*
 import com.huanchengfly.tieba.post.api.retrofit.exception.TiebaException
 import com.huanchengfly.tieba.post.components.MyLinearLayoutManager
 import com.huanchengfly.tieba.post.components.dialogs.EditTextDialog
@@ -46,7 +46,6 @@ import com.huanchengfly.tieba.post.ui.theme.utils.ThemeUtils
 import com.huanchengfly.tieba.post.utils.*
 import com.huanchengfly.tieba.post.utils.preload.PreloadUtil
 import com.huanchengfly.tieba.post.utils.preload.loaders.ThreadContentLoader
-import com.huanchengfly.tieba.post.widgets.VideoPlayerStandard
 import me.imid.swipebacklayout.lib.SwipeBackLayout.SwipeListener
 import retrofit2.Call
 import retrofit2.Callback
@@ -77,8 +76,12 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
     private var sort = false
     private var collect = false
     private var agree = false
-    private var page = 0
-    private var totalPage = 0
+    private val pager = ReadingPager()
+    private val position = ReadingPosition()
+    private lateinit var status: ReadingStatus
+    private var preloadId: Int? = null
+    private val page get() = pager.page?.number ?: 1
+    private val totalPage get() = pager.page?.total ?: 1
     private val replyReceiver: BroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val action = intent.action
@@ -97,18 +100,10 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
         outState.putBoolean("tip", tip)
         outState.putBoolean("sort", sort)
         outState.putBoolean("collect", collect)
+        outState.putString("max_pid", maxPid)
+        outState.putBoolean("pure", mAdapter.isImmersive)
+        position.save(outState, recyclerView, mAdapter.allData.map { it.id })
         super.onSaveInstanceState(outState)
-    }
-
-    public override fun onRestoreInstanceState(outState: Bundle) {
-        super.onRestoreInstanceState(outState)
-        tid = outState.getString("tid", tid)
-        pid = outState.getString("pid", pid)
-        from = outState.getString("from", from)
-        seeLz = outState.getBoolean("seeLz", seeLz)
-        tip = outState.getBoolean("tip", tip)
-        sort = outState.getBoolean("sort", sort)
-        collect = outState.getBoolean("collect", collect)
     }
 
     private val isTitleVisible: Boolean
@@ -166,16 +161,12 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
         historyHelper = HistoryHelper(this)
         mLayoutManager = MyLinearLayoutManager(this)
         mAdapter = RecyclerThreadAdapter(this).apply {
-            setOnLoadMoreListener { isReload: Boolean ->
-                if (isReload) {
-                    refresh(false)
-                } else {
-                    loadMore()
-                }
-            }
+            openAutoLoadMore()
+            setOnLoadMoreListener { retry -> loadMore(retry) }
         }
+        status = ReadingStatus(recyclerView, mAdapter)
         recyclerView.apply {
-            setOnTouchListener { _, _ -> refreshLayout.isRefreshing }
+            isSaveEnabled = false
             addItemDecoration(ThreadDivider(this@ThreadActivity))
             layoutManager = mLayoutManager
             adapter = mAdapter
@@ -205,21 +196,6 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
                     refreshTitle()
                 }
             })
-            addOnChildAttachStateChangeListener(object : OnChildAttachStateChangeListener {
-                override fun onChildViewAttachedToWindow(view: View) {}
-                override fun onChildViewDetachedFromWindow(view: View) {
-                    if (refreshLayout.isRefreshing) {
-                        return
-                    }
-                    val videoPlayerStandard: VideoPlayerStandard? = view.findViewById(R.id.video_player)
-                    if (videoPlayerStandard != null && Jzvd.CURRENT_JZVD != null &&
-                            videoPlayerStandard.jzDataSource.containsTheUrl(Jzvd.CURRENT_JZVD.jzDataSource.currentUrl)) {
-                        if (Jzvd.CURRENT_JZVD != null && Jzvd.CURRENT_JZVD.screen != Jzvd.SCREEN_FULLSCREEN) {
-                            Jzvd.releaseAllVideos()
-                        }
-                    }
-                }
-            })
         }
         replyBar.setOnClickListener(this)
         setSupportActionBar(toolbar)
@@ -228,139 +204,177 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
             actionBar.title = null
             actionBar.setDisplayHomeAsUpEnabled(true)
         }
-        val intent = intent
-        var tid: String? = ""
-        val seeLz: String
-        val pid: String?
-        val from: String?
-        var maxPid: String? = ""
-        if (intent.getStringExtra("url") == null) {
-            tid = intent.getStringExtra("tid")
-            pid = intent.getStringExtra("pid")
-            seeLz = if (intent.getBooleanExtra("seeLz", false)) "1" else "0"
-            from = intent.getStringExtra("from")
-            if ("collect" == from) {
+        val uri = intent.getStringExtra("url")?.let { Uri.parse(it) }
+        when {
+            savedInstanceState != null -> {
+                tid = savedInstanceState.getString("tid")
+                pid = savedInstanceState.getString("pid").orEmpty()
+                from = savedInstanceState.getString("from").orEmpty()
+                maxPid = savedInstanceState.getString("max_pid")
+                seeLz = savedInstanceState.getBoolean("seeLz")
+                sort = savedInstanceState.getBoolean("sort")
+                tip = savedInstanceState.getBoolean("tip")
+                collect = savedInstanceState.getBoolean("collect")
+                mAdapter.isImmersive = savedInstanceState.getBoolean("pure")
+            }
+            uri == null -> {
+                tid = intent.getStringExtra("tid")
+                pid = intent.getStringExtra("pid").orEmpty()
+                seeLz = intent.getBooleanExtra("seeLz", false)
+                from = intent.getStringExtra("from").orEmpty()
                 maxPid = intent.getStringExtra("max_pid")
             }
-        } else {
-            val uri = Uri.parse(intent.getStringExtra("url"))
-            if (uri.path!!.startsWith("/p/")) tid = uri.path!!.split("/p/").toTypedArray()[1] else if ((uri.path == "/mo/q/m") or (uri.path == "/f")) tid = uri.getQueryParameter("kz")
-            seeLz = uri.getQueryParameter("see_lz") ?: "0"
-            pid = uri.getQueryParameter("sc")
-            from = ""
+            uri.isHierarchical -> {
+                tid = when {
+                    uri.pathSegments.firstOrNull() == "p" -> uri.pathSegments.getOrNull(1)
+                    uri.path == "/mo/q/m" || uri.path == "/f" -> uri.getQueryParameter("kz")
+                    else -> null
+                }
+                seeLz = uri.getQueryParameter("see_lz") == "1"
+                pid = uri.getQueryParameter("sc").orEmpty()
+            }
         }
-        this.tid = tid
-        this.seeLz = seeLz == "1"
-        this.pid = pid ?: ""
-        this.from = from ?: ""
-        this.maxPid = maxPid ?: ""
-        if (!TextUtils.isEmpty(this.tid)) {
-            mAdapter.isShowForum = FROM_FORUM != from
-            loadFirstData()
-        } else {
+        if (!ReadingIds.valid(tid)) {
             Toast.makeText(this, R.string.toast_param_error, Toast.LENGTH_SHORT).show()
             finish()
+            return
         }
-        refreshTitle()
-    }
-
-    fun hasMore(): Boolean {
-        if (dataBean!!.page?.hasMore != "1") {
-            mAdapter.loadEnd()
-            return false
-        }
-        return true
-    }
-
-    private fun loadMoreSuccess(threadContentBean: ThreadContentBean) {
-        dataBean = threadContentBean
-        page = Integer.valueOf(threadContentBean.page?.currentPage!!)
-        totalPage = Integer.valueOf(threadContentBean.page.totalPage!!)
-        mAdapter.addData(dataBean!!)
-        hasMore()
-        invalidateOptionsMenu()
-        preload()
-    }
-
-    fun loadMore() {
+        mAdapter.isShowForum = FROM_FORUM != from
         mAdapter.isSeeLz = seeLz
-        if (hasMore()) {
-            var page = page
-            if (sort) {
-                page -= 1
-            } else {
-                page += 1
-            }
-            if (PreLoader.exists(preloadId)) {
-                PreLoader.listenData(preloadId) { threadContentBean: ThreadContentBean? ->
-                    if (threadContentBean == null) {
-                        PreLoader.destroy(preloadId)
-                        loadMore()
-                    } else loadMoreSuccess(threadContentBean)
-                }
-                return
-            }
-            TiebaApi.getInstance().threadContent(tid!!, page, seeLz, sort).enqueue(object : Callback<ThreadContentBean> {
-                override fun onFailure(call: Call<ThreadContentBean>, t: Throwable) {
-                    mAdapter.loadFailed()
-                }
-
-                override fun onResponse(call: Call<ThreadContentBean>, response: Response<ThreadContentBean>) {
-                    loadMoreSuccess(response.body()!!)
-                }
-
-            })
+        val saved = savedInstanceState?.readingTarget(sort)
+        when {
+            saved != null -> request(saved)
+            ReadingIds.valid(pid) -> refreshByPid(pid)
+            savedInstanceState == null && PreloadUtil.isPreloading(this) ->
+                request(PageTarget(1), PreloadUtil.getPreloadId(this))
+            else -> refresh()
         }
-    }
-
-    private var preloadId = -1
-    private fun preload() {
-        PreLoader.destroy(preloadId)
-        if (hasMore() && !sort) {
-            preloadId = PreLoader.preLoad(ThreadContentLoader(tid!!, page + 1, seeLz))
-        }
-    }
-
-    private fun refreshSuccess(threadContentBean: ThreadContentBean) {
-        dataBean = threadContentBean
-        page = Integer.valueOf(threadContentBean.page?.currentPage!!)
-        totalPage = Integer.valueOf(threadContentBean.page.totalPage!!)
-        mAdapter.reset()
-        mAdapter.setData(threadContentBean)
-        title = threadContentBean.thread?.title
-        collect = threadContentBean.thread != null && "0" != threadContentBean.thread.collectStatus
-        agree = threadContentBean.thread?.agree != null && "0" != threadContentBean.thread.agree.hasAgree
-        agreeNumTextView.text = threadContentBean.thread?.agreeNum
-        agreeNum = Integer.valueOf(if (TextUtils.isEmpty(threadContentBean.thread?.agreeNum)) "0" else threadContentBean.thread?.agreeNum!!)
-        invalidateOptionsMenu()
-        hasMore()
-        refreshLayout.isRefreshing = false
         refreshTitle()
-        preload()
+    }
+
+    private fun dropPreload() {
+        preloadId?.let { PreLoader.destroy(it) }
+        preloadId = null
+    }
+
+    private fun loadMore(retry: Boolean) {
+        if (pager.loading) return
+        val target = if (retry) pager.retry else pager.next()
+        if (target == null) return
+        if (retry && target.append) mAdapter.setLoadingView(R.layout.layout_footer_loading)
+        request(target)
+    }
+
+    private fun request(target: PageTarget, initial: Int? = null) {
+        val id = tid ?: return
+        val preload = if (target.append) preloadId else initial
+        if (target.append) preloadId = null else {
+            dropPreload()
+            refreshLayout.isRefreshing = true
+        }
+        val call = if (target.locate != null) {
+            TiebaApi.getInstance().threadContent(id, target.locate, seeLz, target.reverse)
+        } else TiebaApi.getInstance().threadContent(id, target.number, seeLz, target.reverse)
+        pager.load(target, call, preload, inspect = { it.window(id, target) }, success = { bean, window ->
+            // The pid endpoint can return a partial page spanning two page boundaries.
+            if (target.locate != null) {
+                request(target.copy(number = window.number, anchor = target.locate, locate = null))
+            } else if (target.reverse && target.number == 1 && dataBean == null &&
+                    target.anchor == null && window.total > 1) {
+                request(target.copy(number = window.total))
+            } else {
+                showPage(target, bean, window)
+            }
+        }, failure = { error ->
+            refreshLayout.isRefreshing = false
+            if (target.locate != null && (error == null || readingFailure(error) == ReadingFailure.MISSING_REPLY)) {
+                pid = ""
+                Toast.makeText(this, R.string.reading_open_original, Toast.LENGTH_SHORT).show()
+                refresh()
+            } else {
+                status.failed(error, R.string.reading_thread_error) { loadMore(true) }
+            }
+        })
+    }
+
+    private fun showPage(target: PageTarget, bean: ThreadContentBean, window: PageWindow) {
+        refreshLayout.isRefreshing = false
+        position.record(target, window.number, mAdapter.dataCount)
+        dataBean = bean
+        if (target.append) {
+            mAdapter.addData(bean)
+        } else {
+            mAdapter.reset()
+            mAdapter.setData(bean)
+            title = bean.thread?.title
+            collect = bean.thread?.collectStatus == "1"
+            agree = bean.thread?.agree?.hasAgree == "1"
+            agreeNum = bean.thread?.agreeNum?.toIntOrNull() ?: 0
+            agreeNumTextView.text = agreeNum.toString()
+            invalidateOptionsMenu()
+            mLayoutManager.restore(target, mAdapter.allData.map { it.id })
+            target.anchor?.let { showAnchorTip(it) }
+            refreshTitle()
+        }
+        if (!window.more) mAdapter.loadEnd()
+        if (mAdapter.dataCount == 0) {
+            if (window.more) status.show(getString(R.string.reading_more)) { loadMore(false) }
+            else status.show(getString(R.string.tip_empty))
+        }
+        if (window.more && !sort) {
+            tid?.let { preloadId = PreLoader.preLoad(ThreadContentLoader(it, window.number + 1, seeLz)) }
+        }
+    }
+
+    private fun showAnchorTip(id: String) {
+        val item = mAdapter.allData.firstOrNull { it.id == id }
+        if (item == null) {
+            Toast.makeText(this, R.string.reading_anchor_missing, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!tip) when {
+            FROM_COLLECT == from && !maxPid.isNullOrBlank() -> {
+                tip = true
+                if (id != maxPid) {
+                    Util.createSnackbar(recyclerView, getString(R.string.tip_collect, item.floor), Snackbar.LENGTH_LONG)
+                            .setAction(R.string.button_load_new) { maxPid?.let { refreshByPid(it) } }
+                            .show()
+                }
+            }
+            FROM_HISTORY == from && "1" != item.floor -> {
+                tip = true
+                Util.createSnackbar(recyclerView, getString(R.string.tip_from_history, item.floor), Snackbar.LENGTH_LONG)
+                        .setAction(R.string.button_load_top) {
+                            if (page <= 1) {
+                                recyclerView.scrollToPosition(0)
+                            } else {
+                                refresh()
+                            }
+                        }
+                        .show()
+            }
+        }
     }
 
     @JvmOverloads
     fun refresh(reset: Boolean = true) {
-        mAdapter.isSeeLz = seeLz
-        refreshLayout.isRefreshing = true
-        if (reset) {
-            recyclerView.scrollToPosition(0)
-            page = if (sort) totalPage else 1
-        }
-        TiebaApi.getInstance().threadContent(tid!!, page, seeLz, sort).enqueue(object : Callback<ThreadContentBean> {
-            override fun onFailure(call: Call<ThreadContentBean>, t: Throwable) {
-                if (t !is TiebaException) {
-                    Util.showNetworkErrorSnackbar(recyclerView) { refresh() }
-                } else {
-                    Toast.makeText(this@ThreadActivity, t.message, Toast.LENGTH_SHORT).show()
-                    refreshLayout.isRefreshing = false
-                }
-            }
+        request(PageTarget(if (!reset) page else if (sort) totalPage else 1, reverse = sort))
+    }
 
-            override fun onResponse(call: Call<ThreadContentBean>, response: Response<ThreadContentBean>) {
-                refreshSuccess(response.body()!!)
-            }
-        })
+    private fun changeFilter(anchor: String? = null, start: Int = 1) {
+        pager.clear()
+        dataBean = null
+        pid = ""
+        mAdapter.isSeeLz = seeLz
+        mAdapter.setNewData(emptyList())
+        invalidateOptionsMenu()
+        if (anchor != null) refreshByPid(anchor) else request(PageTarget(start, reverse = sort))
+    }
+
+    override fun onDestroy() {
+        pager.clear()
+        dropPreload()
+        super.onDestroy()
     }
 
     override fun onStart() {
@@ -375,99 +389,12 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
         unregisterReceiver(replyReceiver)
     }
 
-    fun refresh(pid: String) {
-        mAdapter.isSeeLz = seeLz
-        refreshLayout.isRefreshing = true
-        TiebaApi.getInstance().threadContent(tid!!, page, seeLz, sort).enqueue(object : Callback<ThreadContentBean> {
-            override fun onFailure(call: Call<ThreadContentBean>, t: Throwable) {
-                if (t !is TiebaException) {
-                    Util.showNetworkErrorSnackbar(recyclerView) { refresh() }
-                } else {
-                    Toast.makeText(this@ThreadActivity, t.message, Toast.LENGTH_SHORT).show()
-                    refreshLayout.isRefreshing = false
-                }
-            }
-
-            override fun onResponse(call: Call<ThreadContentBean>, response: Response<ThreadContentBean>) {
-                val threadContentBean = response.body()!!
-                refreshSuccess(threadContentBean)
-                val postListItemBean = mAdapter.allData.firstOrNull { it.id == pid }
-                if (postListItemBean != null) {
-                    if (!tip) when {
-                        FROM_COLLECT == from && maxPid != null -> {
-                            tip = true
-                            if (pid != maxPid) {
-                                Util.createSnackbar(recyclerView, getString(R.string.tip_collect, postListItemBean.floor), Snackbar.LENGTH_LONG)
-                                        .setAction(R.string.button_load_new) { refreshByPid(maxPid!!) }
-                                        .show()
-                            }
-                        }
-                        FROM_HISTORY == from && "1" != postListItemBean.floor -> {
-                            tip = true
-                            Util.createSnackbar(recyclerView, getString(R.string.tip_from_history, postListItemBean.floor), Snackbar.LENGTH_LONG)
-                                    .setAction(R.string.button_load_top) {
-                                        if (page <= 1) {
-                                            recyclerView.scrollToPosition(0)
-                                        } else {
-                                            refresh()
-                                        }
-                                    }
-                                    .show()
-                        }
-                    }
-                    if (pid != threadContentBean.postList?.get(0)?.id) {
-                        val position = mAdapter.allData.indexOf(postListItemBean)
-                        if (position >= 0) mLayoutManager.scrollToPositionWithOffset(position, 0)
-                    }
-                }
-            }
-        })
-    }
-
     val url: String
         get() = "https://tieba.baidu.com/p/$tid?see_lz=${if (seeLz) "1" else "0"}"
 
     private fun refreshByPid(pid: String) {
-        mAdapter.isSeeLz = seeLz
-        refreshLayout.isRefreshing = true
-        TiebaApi.getInstance().threadContent(tid!!, pid, seeLz, sort).enqueue(object : Callback<ThreadContentBean> {
-            override fun onFailure(call: Call<ThreadContentBean>, t: Throwable) {
-                if (t is TiebaException) {
-                    Toast.makeText(this@ThreadActivity, t.message, Toast.LENGTH_SHORT).show()
-                    refreshLayout.isRefreshing = false
-                } else {
-                    Util.showNetworkErrorSnackbar(recyclerView) { refresh() }
-                }
-            }
-
-            override fun onResponse(call: Call<ThreadContentBean>, response: Response<ThreadContentBean>) {
-                val threadContentBean = response.body()!!
-                dataBean = threadContentBean
-                page = Integer.valueOf(threadContentBean.page?.currentPage!!)
-                totalPage = Integer.valueOf(threadContentBean.page.totalPage!!)
-                refresh(pid)
-            }
-
-        })
-    }
-
-    private fun loadFirstData() {
-        if (TextUtils.isEmpty(pid)) {
-            if (PreloadUtil.isPreloading(this)) {
-                refreshLayout.isRefreshing = true
-                val preloadId = PreloadUtil.getPreloadId(this)
-                PreLoader.listenData(preloadId) { threadContentBean: ThreadContentBean? ->
-                    if (threadContentBean == null) {
-                        refresh()
-                    } else {
-                        refreshSuccess(threadContentBean)
-                        PreLoader.destroy(preloadId)
-                    }
-                }
-            } else refresh()
-        } else {
-            refreshByPid(pid)
-        }
+        if (ReadingIds.valid(pid)) request(PageTarget(1, reverse = sort, locate = pid))
+        else refresh()
     }
 
     override fun setTitle(newTitle: String) {
@@ -475,11 +402,18 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
     }
 
     private fun isLz(postListItemBean: PostListItemBean?): Boolean {
-        return dataBean!!.thread != null && dataBean!!.thread?.author != null && postListItemBean != null &&
-                TextUtils.equals(dataBean!!.thread?.author?.id, postListItemBean.authorId)
+        val author = dataBean?.thread?.author?.id ?: return false
+        return author == postListItemBean?.authorId
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (dataBean == null && item.itemId !in listOf(android.R.id.home, R.id.menu_share, R.id.menu_sort,
+                        R.id.menu_see_lz, R.id.menu_pure_read)) return true
+        if ((item.itemId == R.id.menu_collect || item.itemId == R.id.menu_delete) &&
+                (dataBean?.anti?.tbs.isNullOrBlank() || !AccountUtil.isLoggedIn(this))) {
+            Toast.makeText(this, R.string.toast_please_login, Toast.LENGTH_SHORT).show()
+            return true
+        }
         when (item.itemId) {
             R.id.menu_report -> navigationHelper!!.navigationByData(NavigationHelper.ACTION_URL,
                     getString(R.string.url_post_report,
@@ -492,10 +426,9 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
                         .setInputType(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_NORMAL)
                         .setHelperText(String.format(getString(R.string.tip_jump_page), page, totalPage))
                         .setOnSubmitListener { page: String? ->
-                            val pn = Integer.valueOf(page!!)
-                            if (pn in 1..totalPage) {
-                                this.page = pn
-                                refresh(false)
+                            val pn = page?.trim()?.toIntOrNull()
+                            if (pn != null && pn in 1..totalPage) {
+                                request(PageTarget(pn, reverse = sort))
                             } else {
                                 Toast.makeText(this@ThreadActivity, R.string.toast_jump_page_too_big, Toast.LENGTH_SHORT).show()
                             }
@@ -504,25 +437,19 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
                 dialog.show()
             }
             R.id.menu_see_lz -> {
+                val anchor = firstVisibleItem?.takeIf { isLz(it) }?.id
                 seeLz = !seeLz
-                mAdapter.isSeeLz = seeLz
-                val postListItemBean = firstVisibleItem
-                if (postListItemBean == null || !isLz(postListItemBean)) {
-                    refresh()
-                } else {
-                    refreshByPid(postListItemBean.id!!)
-                }
+                changeFilter(anchor)
             }
             R.id.menu_sort -> {
                 sort = !sort
-                refresh()
+                changeFilter(start = if (sort) totalPage else 1)
             }
             R.id.menu_pure_read -> if (!mAdapter.isImmersive) {
                 mAdapter.isImmersive = true
                 if (!seeLz) {
                     seeLz = true
-                    mAdapter.isSeeLz = seeLz
-                    refresh()
+                    changeFilter()
                 }
             } else {
                 mAdapter.isImmersive = false
@@ -574,33 +501,19 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
     }
 
     private val firstVisibleItemPosition: Int
-        get() {
-            if (dataBean == null) return 0
-            var position = mLayoutManager.findFirstVisibleItemPosition() - 1
-            position = if (position < 0) 0 else if (position < mAdapter.dataCount) position else mAdapter.dataCount - 1
-            return position
-        }
+        get() = mLayoutManager.findFirstVisibleItemPosition().coerceAtLeast(0)
 
     private val firstVisibleItem: PostListItemBean?
-        get() {
-            if (dataBean == null) return null
-            var position = mLayoutManager.findFirstVisibleItemPosition() - 1
-            position = if (position < 0) 0 else if (position < mAdapter.dataCount) position else mAdapter.dataCount - 1
-            return mAdapter.getData(position)
-        }
+        get() = mAdapter.allData.getOrNull(firstVisibleItemPosition.coerceAtMost(mAdapter.dataCount - 1))
 
     private val lastVisibleItem: PostListItemBean?
-        get() {
-            if (dataBean == null) return null
-            var position = mLayoutManager.findLastVisibleItemPosition() - 1
-            position = if (position < 0) 0 else if (position < mAdapter.dataCount) position else mAdapter.dataCount - 1
-            return mAdapter.getData(position)
-        }
+        get() = mAdapter.allData.getOrNull(mLayoutManager.findLastVisibleItemPosition().coerceAtMost(mAdapter.dataCount - 1))
 
     private fun collect(commonAPICallback: CommonAPICallback<CommonResponse>?, update: Boolean) {
-        if (dataBean == null || tid == null) return
-        val postListItemBean = firstVisibleItem ?: return
-        TiebaApi.getInstance().addStore(tid!!, postListItemBean.id!!, tbs = dataBean!!.anti?.tbs!!).enqueue(object : Callback<CommonResponse> {
+        val id = tid ?: return
+        val tbs = dataBean?.anti?.tbs ?: return
+        val postId = firstVisibleItem?.id ?: return
+        TiebaApi.getInstance().addStore(id, postId, tbs = tbs).enqueue(object : Callback<CommonResponse> {
             override fun onFailure(call: Call<CommonResponse>, t: Throwable) {
                 if (t is TiebaException) {
                     commonAPICallback?.onFailure(t.code, t.message)
@@ -610,7 +523,9 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
             }
 
             override fun onResponse(call: Call<CommonResponse>, response: Response<CommonResponse>) {
-                commonAPICallback?.onSuccess(response.body()!!)
+                val body = response.body()
+                if (response.isSuccessful && body != null) commonAPICallback?.onSuccess(body)
+                else commonAPICallback?.onFailure(response.code(), getString(R.string.error_unknown))
             }
 
         })
@@ -664,7 +579,7 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
         } else {
             itemPure.setTitle(R.string.title_pure_read)
         }
-        itemDelete.isVisible = dataBean != null && TextUtils.equals(dataBean!!.user?.id, dataBean!!.thread?.author?.id)
+        itemDelete.isVisible = dataBean?.user?.id != null && dataBean?.anti?.tbs != null && dataBean?.forum?.id != null && TextUtils.equals(dataBean!!.user?.id, dataBean!!.thread?.author?.id)
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -693,7 +608,7 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
     }
 
     private fun exit(): Boolean {
-        if (collect) {
+        if (collect && firstVisibleItem != null && !dataBean?.anti?.tbs.isNullOrBlank()) {
             DialogUtil.build(this)
                     .setMessage(R.string.message_update_store_floor)
                     .setPositiveButton(R.string.button_yes) { dialog: DialogInterface, _ ->
@@ -731,6 +646,10 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
     }
 
     override fun onClick(v: View) {
+        if (v.id != R.id.toolbar && !AccountUtil.isLoggedIn(this)) {
+            Toast.makeText(this, R.string.toast_please_login, Toast.LENGTH_SHORT).show()
+            return
+        }
         when (v.id) {
             R.id.thread_reply_bar -> if (dataBean != null && dataBean!!.thread != null) {
                 startActivity(Intent(this@ThreadActivity, ReplyActivity::class.java)
@@ -742,11 +661,14 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
             }
             R.id.toolbar -> recyclerView.scrollToPosition(0)
             R.id.thread_bottom_bar_agree -> if (dataBean != null && dataBean!!.thread != null) {
+                val id = dataBean?.thread?.threadInfo?.threadId ?: tid ?: return
+                val first = dataBean?.thread?.threadInfo?.firstPostId ?: dataBean?.thread?.postId ?: return
+                if (AccountUtil.getSToken(this) == null) return
                 if (!agree) {
                     agree = true
                     agreeNum += 1
                     invalidateAgreeStatus()
-                    TiebaApi.getInstance().agree(dataBean!!.thread?.threadInfo?.threadId!!, dataBean!!.thread?.threadInfo?.firstPostId!!).enqueue(object : Callback<AgreeBean> {
+                    TiebaApi.getInstance().agree(id, first).enqueue(object : Callback<AgreeBean> {
                         override fun onFailure(call: Call<AgreeBean>, t: Throwable) {
                             agree = false
                             agreeNum -= 1
@@ -765,7 +687,7 @@ class ThreadActivity : BaseActivity(), View.OnClickListener {
                     agree = false
                     agreeNum -= 1
                     invalidateAgreeStatus()
-                    TiebaApi.getInstance().disagree(dataBean!!.thread?.threadInfo?.threadId!!, dataBean!!.thread?.threadInfo?.firstPostId!!).enqueue(object : Callback<AgreeBean> {
+                    TiebaApi.getInstance().disagree(id, first).enqueue(object : Callback<AgreeBean> {
                         override fun onFailure(call: Call<AgreeBean>, t: Throwable) {
                             agree = true
                             agreeNum += 1

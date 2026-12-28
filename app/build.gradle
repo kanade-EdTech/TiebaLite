@@ -85,6 +85,14 @@ android {
         project.ext.set("archivesBaseName",  "${versionName}(${versionCode})".toString())
     }
     buildTypes {
+        // Opt-in, separately installed harness for real process death and reboot tests.
+        if (project.hasProperty('signRecoveryTest')) {
+            recovery {
+                initWith debug
+                applicationIdSuffix ".recovery"
+                matchingFallbacks = ['debug']
+            }
+        }
         release {
             minifyEnabled true
             shrinkResources true
@@ -128,6 +136,7 @@ dependencies {
     implementation 'androidx.gridlayout:gridlayout:1.0.0'
     implementation 'androidx.browser:browser:1.2.0'
     implementation 'androidx.viewpager2:viewpager2:1.0.0'
+    implementation 'androidx.work:work-runtime:2.5.0'
 
     //Test
     testImplementation 'junit:junit:4.13'

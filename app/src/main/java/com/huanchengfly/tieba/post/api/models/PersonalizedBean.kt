@@ -4,6 +4,7 @@ import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
 import com.huanchengfly.tieba.post.api.adapters.MediaAdapter
 import com.huanchengfly.tieba.post.api.adapters.PortraitAdapter
+import com.huanchengfly.tieba.post.api.adapters.VideoInfoAdapter
 import com.huanchengfly.tieba.post.api.models.ForumPageBean.*
 
 class PersonalizedBean {
@@ -75,6 +76,7 @@ class PersonalizedBean {
         val forumName: String? = null
 
         @SerializedName("video_info")
+        @JsonAdapter(VideoInfoAdapter::class)
         val videoInfo: VideoInfoBean? = null
 
         @JsonAdapter(MediaAdapter::class)

@@ -1,7 +1,5 @@
 package com.huanchengfly.tieba.post.api.adapters;
 
-import android.text.TextUtils;
-
 import androidx.annotation.Nullable;
 
 import com.google.gson.JsonArray;
@@ -26,12 +24,17 @@ public class MediaAdapter implements JsonDeserializer<List<ForumPageBean.MediaIn
                 if (element.isJsonObject()) {
                     JsonObject jsonObject = element.getAsJsonObject();
                     String type = getNonNullString(jsonObject.get("type"));
-                    if (TextUtils.equals(type, "3")) {
+                    if ("3".equals(type)) {
+                        String big = getNonNullString(jsonObject.get("big_pic"));
+                        String original = getNonNullString(jsonObject.get("origin_pic"));
+                        String preview = getNonNullString(jsonObject.get("src_pic"));
+                        if (big == null && original == null && preview == null) continue;
                         mediaInfoBeans.add(new ForumPageBean.MediaInfoBean()
                                 .setType(type)
-                                .setBigPic(getNonNullString(jsonObject.get("big_pic")))
-                                .setOriginPic(getNonNullString(jsonObject.get("origin_pic")))
-                                .setSrcPic(getNonNullString(jsonObject.get("src_pic")))
+                                .setBigPic(big)
+                                .setOriginPic(original)
+                                .setSrcPic(preview)
+                                .setIsGif(getNonNullString(jsonObject.get("is_gif")))
                                 .setPostId(getNonNullString(jsonObject.get("post_id")))
                                 .setIsLongPic(getNonNullString(jsonObject.get("is_long_pic")))
                                 .setShowOriginalBtn(getNonNullString(jsonObject.get("show_original_btn"))));
@@ -44,6 +47,8 @@ public class MediaAdapter implements JsonDeserializer<List<ForumPageBean.MediaIn
 
     @Nullable
     private String getNonNullString(JsonElement jsonElement) {
-        return jsonElement != null && !jsonElement.isJsonNull() ? jsonElement.getAsString() : null;
+        if (jsonElement == null || !jsonElement.isJsonPrimitive()) return null;
+        String value = jsonElement.getAsString().trim();
+        return value.isEmpty() ? null : value;
     }
 }

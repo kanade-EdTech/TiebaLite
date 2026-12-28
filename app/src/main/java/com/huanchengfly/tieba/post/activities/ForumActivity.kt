@@ -77,6 +77,7 @@ class ForumActivity : BaseActivity(), View.OnClickListener, OnRefreshedListener 
     lateinit var myViewPager: MyViewPager
     private var mAdapter: FragmentTabViewPagerAdapter? = null
     private var mDataBean: ForumPageBean? = null
+    val currentForumId: String? get() = mDataBean?.forum?.id
 
     @BindView(R.id.fab)
     lateinit var fab: FloatingActionButton
@@ -133,25 +134,24 @@ class ForumActivity : BaseActivity(), View.OnClickListener, OnRefreshedListener 
         val intent = intent
         val title: String
         if (intent.getBooleanExtra("jumpByUrl", false)) {
-            val url = intent.getStringExtra("url")
-            val uri = Uri.parse(url)
-            forumName = uri.getQueryParameter("kw")
+            val uri = intent.getStringExtra("url")?.let { Uri.parse(it) }
+            forumName = uri?.takeIf { it.isHierarchical }?.getQueryParameter("kw")
             title = getString(R.string.title_forum, forumName)
         } else {
             forumName = intent.getStringExtra(EXTRA_FORUM_NAME)
             title = getString(R.string.title_forum, forumName)
         }
-        if (forumName == null) {
+        if (forumName.isNullOrBlank()) {
             finish()
             return
         }
+        initData()
         initView()
         setTitle(title)
-        initData()
     }
 
     private fun getSortType(): ForumSortType {
-        val defaultSortType = appPreferences.defaultSortType!!.toInt()
+        val defaultSortType = appPreferences.defaultSortType?.toIntOrNull() ?: 0
         return ForumSortType.valueOf(SharedPreferencesUtil.get(this, SharedPreferencesUtil.SP_SETTINGS)
                 .getInt(forumName + "_sort_type", defaultSortType))
     }
@@ -180,11 +180,6 @@ class ForumActivity : BaseActivity(), View.OnClickListener, OnRefreshedListener 
     private fun initData() {
         firstLoaded = true
         mSortType = getSortType()
-        /*
-        if (baName != null) {
-            refresh();
-        }
-        */
     }
 
     private fun initView() {
@@ -261,7 +256,7 @@ class ForumActivity : BaseActivity(), View.OnClickListener, OnRefreshedListener 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.menu_unfollow -> {
-                if (mDataBean != null) {
+                if (mDataBean?.anti?.tbs != null && currentForumId != null && mDataBean?.forum?.name != null) {
                     DialogUtil.build(this@ForumActivity)
                             .setTitle(R.string.title_dialog_unfollow)
                             .setNegativeButton(R.string.button_cancel, null)
@@ -358,6 +353,10 @@ class ForumActivity : BaseActivity(), View.OnClickListener, OnRefreshedListener 
             }
             R.id.toolbar -> scrollToTop()
             R.id.forum_header_button, R.id.toolbar_btn_right -> if (mDataBean != null) {
+                if (!AccountUtil.isLoggedIn(this) || mDataBean?.anti?.tbs.isNullOrEmpty()) {
+                    Toast.makeText(this, R.string.toast_please_login, Toast.LENGTH_SHORT).show()
+                    return
+                }
                 if ("1" == mDataBean!!.forum?.isLike) {
                     if ("0" == mDataBean!!.forum?.signInInfo?.userInfo?.isSignIn) {
                         TiebaApi.getInstance().sign(mDataBean!!.forum?.name!!, mDataBean!!.anti?.tbs!!).enqueue(object : Callback<SignResultBean> {
@@ -366,7 +365,7 @@ class ForumActivity : BaseActivity(), View.OnClickListener, OnRefreshedListener 
                             }
 
                             override fun onResponse(call: Call<SignResultBean>, response: Response<SignResultBean>) {
-                                val signResultBean = response.body()!!
+                                val signResultBean = response.body() ?: return
                                 if (signResultBean.userInfo != null) {
                                     mDataBean!!.forum?.signInInfo?.userInfo?.isSignIn = "1"
                                     Util.createSnackbar(myViewPager, getString(R.string.toast_sign_success, signResultBean.userInfo.signBonusPoint, signResultBean.userInfo.userSignRank), Snackbar.LENGTH_SHORT).show()
@@ -383,8 +382,9 @@ class ForumActivity : BaseActivity(), View.OnClickListener, OnRefreshedListener 
                         }
 
                         override fun onResponse(call: Call<LikeForumResultBean>, response: Response<LikeForumResultBean>) {
-                            mDataBean!!.forum?.isLike = "1"
-                            Toast.makeText(this@ForumActivity, getString(R.string.toast_like_success, response.body()!!.info?.memberSum), Toast.LENGTH_SHORT).show()
+                            val body = response.body() ?: return
+                            mDataBean?.forum?.isLike = "1"
+                            Toast.makeText(this@ForumActivity, getString(R.string.toast_like_success, body.info?.memberSum), Toast.LENGTH_SHORT).show()
                             refreshHeaderView()
                             refreshForumInfo()
                         }
@@ -397,7 +397,7 @@ class ForumActivity : BaseActivity(), View.OnClickListener, OnRefreshedListener 
     private fun refreshHeaderView() {
         if (mDataBean != null) {
             headerView.visibility = View.VISIBLE
-            if (avatarView.tag == null) {
+            if (avatarView.tag == null && !mDataBean?.forum?.avatar.isNullOrBlank()) {
                 ImageUtil.load(avatarView, ImageUtil.LOAD_TYPE_AVATAR, mDataBean!!.forum?.avatar)
                 ImageUtil.initImageView(avatarView, PhotoViewBean(mDataBean!!.forum?.avatar, false))
             }
@@ -444,7 +444,7 @@ class ForumActivity : BaseActivity(), View.OnClickListener, OnRefreshedListener 
     }
 
     private val currentFragment: Fragment
-        get() = mAdapter!!.getItem(headerTabView.selectedTabPosition)
+        get() = mAdapter!!.getItem(myViewPager.currentItem)
 
     private fun scrollToTop() {
         if (currentFragment is ScrollTopable) {
@@ -457,9 +457,10 @@ class ForumActivity : BaseActivity(), View.OnClickListener, OnRefreshedListener 
             override fun onFailure(call: Call<ForumPageBean>, t: Throwable) {}
 
             override fun onResponse(call: Call<ForumPageBean>, response: Response<ForumPageBean>) {
-                val forumPageBean = response.body()!!
-                mDataBean!!.setForum(forumPageBean.forum)
-                mDataBean!!.setAnti(forumPageBean.anti)
+                val forumPageBean = response.body() ?: return
+                if (!response.isSuccessful || isFinishing || isDestroyed || forumPageBean.forum?.id != currentForumId) return
+                mDataBean?.setForum(forumPageBean.forum)
+                mDataBean?.setAnti(forumPageBean.anti)
                 refreshHeaderView()
             }
 
@@ -479,7 +480,6 @@ class ForumActivity : BaseActivity(), View.OnClickListener, OnRefreshedListener 
 
     override fun onSuccess(forumPageBean: ForumPageBean) {
         this.mDataBean = forumPageBean
-        forumName = forumPageBean.forum?.name
         loadingView.visibility = View.GONE
         refreshHeaderView()
         if (!animated) {
@@ -502,6 +502,9 @@ class ForumActivity : BaseActivity(), View.OnClickListener, OnRefreshedListener 
     }
 
     override fun onFailure(errorCode: Int, errorMsg: String?) {
+        loadingView.visibility = View.GONE
+        myViewPager.visibility = View.VISIBLE
+        tabHolder.visibility = View.VISIBLE
         refreshHeaderView()
     }
 

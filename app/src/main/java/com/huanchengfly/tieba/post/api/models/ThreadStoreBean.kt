@@ -8,15 +8,17 @@ data class ThreadStoreBean(
         val errorCode: String? = null,
         val error: ErrorInfo? = null,
         @SerializedName("store_thread")
-        val storeThread: List<ThreadStoreInfo>? = null
+        val storeThread: List<ThreadStoreInfo?>? = null,
+        @SerializedName("has_more")
+        val hasMore: String? = null
 ) : BaseBean() {
     data class ThreadStoreInfo(
             @SerializedName("thread_id")
             val threadId: String,
-            val title: String,
+            val title: String?,
             @SerializedName("forum_name")
             val forumName: String,
-            val author: AuthorInfo,
+            val author: AuthorInfo?,
             val media: List<MediaInfo>,
             @SerializedName("is_deleted")
             val isDeleted: String,

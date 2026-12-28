@@ -35,6 +35,7 @@ public class SearchForumFragment extends BaseFragment {
     RecyclerView recyclerView;
     private String keyword;
     private SearchForumAdapter mAdapter;
+    private Call<SearchForumBean> request;
 
     private SearchForumBean.DataBean mData;
 
@@ -50,12 +51,15 @@ public class SearchForumFragment extends BaseFragment {
     }
 
     public void setKeyword(String keyword, boolean refresh) {
+        cancelRequest();
         this.keyword = keyword;
+        if (getArguments() != null) getArguments().putString(ARG_KEYWORD, keyword);
+        if (mAdapter == null) return;
         if (refresh) {
             refresh();
         } else {
             this.mData = null;
-            mAdapter.reset();
+            mAdapter.setNewData(java.util.Collections.emptyList());
         }
     }
 
@@ -81,7 +85,6 @@ public class SearchForumFragment extends BaseFragment {
 
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
-        super.onViewCreated(view, savedInstanceState);
         recyclerView.setLayoutManager(new MyLinearLayoutManager(getAttachContext()));
         recyclerView.addItemDecoration(new SearchDivider(getAttachContext()));
         mAdapter = new SearchForumAdapter(getAttachContext());
@@ -90,25 +93,51 @@ public class SearchForumFragment extends BaseFragment {
         recyclerView.setAdapter(mAdapter);
         refreshLayout.setOnRefreshListener(this::refresh);
         ThemeUtil.setThemeForSwipeRefreshLayout(refreshLayout);
+        super.onViewCreated(view, savedInstanceState);
+        if (getUserVisibleHint() && request == null) refresh();
     }
 
     private void setRefreshing(boolean refreshing) {
         if (refreshLayout != null) refreshLayout.setRefreshing(refreshing);
     }
 
+    private void cancelRequest() {
+        if (request != null) request.cancel();
+        request = null;
+        setRefreshing(false);
+    }
+
+    @Override
+    public void onDestroyView() {
+        cancelRequest();
+        mAdapter = null;
+        super.onDestroyView();
+    }
+
     private void refresh() {
+        if (mAdapter == null || keyword == null) return;
+        cancelRequest();
         setRefreshing(true);
-        TiebaApi.getInstance().searchForum(keyword).enqueue(new Callback<SearchForumBean>() {
+        request = TiebaApi.getInstance().searchForum(keyword);
+        request.enqueue(new Callback<SearchForumBean>() {
             @Override
             public void onResponse(@NotNull Call<SearchForumBean> call, @NotNull Response<SearchForumBean> response) {
+                if (call != request) return;
+                request = null;
+                setRefreshing(false);
+                if (!response.isSuccessful() || response.body() == null || response.body().getData() == null) {
+                    Toast.makeText(getAttachContext(), R.string.toast_network_error, Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 mData = response.body().getData();
                 mAdapter.setData(mData);
-                setRefreshing(false);
                 mAdapter.loadEnd();
             }
 
             @Override
             public void onFailure(@NotNull Call<SearchForumBean> call, @NotNull Throwable t) {
+                if (call != request) return;
+                request = null;
                 setRefreshing(false);
                 Toast.makeText(getAttachContext(), t.getMessage(), Toast.LENGTH_SHORT).show();
             }

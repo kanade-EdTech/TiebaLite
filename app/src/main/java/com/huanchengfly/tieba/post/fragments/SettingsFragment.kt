@@ -35,6 +35,11 @@ class SettingsFragment : PreferencesFragment() {
         refresh()
     }
 
+    override fun onStop() {
+        TiebaUtil.initAutoSign(attachContext)
+        super.onStop()
+    }
+
     private fun refresh() {
         loginInfo = AccountUtil.getLoginInfo(attachContext)
         val accounts = AccountUtil.getAllAccounts()
@@ -112,10 +117,6 @@ class SettingsFragment : PreferencesFragment() {
         }
         findPreference<Preference>("status_bar_darker")!!.onPreferenceChangeListener = Preference.OnPreferenceChangeListener { preference: Preference, _: Any? ->
             preference.setSummary(R.string.summary_status_bar_darker_changed)
-            true
-        }
-        findPreference<Preference>("hideExplore")!!.onPreferenceChangeListener = Preference.OnPreferenceChangeListener { preference: Preference, _: Any? ->
-            preference.setSummary(R.string.summary_change_need_restart)
             true
         }
         findPreference<Preference>("white_list")!!.onPreferenceClickListener = Preference.OnPreferenceClickListener {

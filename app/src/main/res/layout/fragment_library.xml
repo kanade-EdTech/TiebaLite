@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingTop="24dp"
+        android:paddingBottom="24dp">
+
+        <com.huanchengfly.tieba.post.widgets.theme.TintTextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="24dp"
+            android:layout_marginEnd="24dp"
+            android:text="@string/title_library"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            app:tint="@color/default_color_text" />
+
+        <com.huanchengfly.tieba.post.widgets.theme.TintTextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="24dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="24dp"
+            android:text="@string/summary_library"
+            android:textSize="14sp"
+            app:tint="@color/default_color_text_secondary" />
+
+        <com.huanchengfly.tieba.post.widgets.theme.TintNavigationView
+            android:id="@+id/library_entries"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:background="@color/transparent"
+            android:maxWidth="1000dp"
+            app:elevation="0dp"
+            app:itemBackground="?attr/selectableItemBackground"
+            app:itemHorizontalPadding="24dp"
+            app:itemIconPadding="16dp"
+            app:itemIconTint="@color/default_color_accent"
+            app:itemTextAppearance="@style/TextAppearance.Bold"
+            app:itemTextTint="@color/default_color_text"
+            app:menu="@menu/menu_library" />
+
+        <com.huanchengfly.tieba.post.widgets.theme.TintTextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="24dp"
+            android:layout_marginTop="24dp"
+            android:layout_marginEnd="24dp"
+            android:text="@string/tip_library_login"
+            android:textSize="13sp"
+            app:tint="@color/default_color_text_secondary" />
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>

@@ -197,9 +197,9 @@ public class WebViewFragment extends BaseFragment implements DownloadListener {
         super.onCreate(savedInstanceState);
         HistoryHelper helper = new HistoryHelper(getAttachContext());
         initData();
-        Bundle bundle = getArguments();
+        Bundle bundle = savedInstanceState != null ? savedInstanceState : getArguments();
         navigationHelper = NavigationHelper.newInstance(getAttachContext());
-        if (savedInstanceState == null && bundle != null) {
+        if (bundle != null) {
             mUrl = bundle.getString("url");
             mTitle = bundle.getString("title");
             lazyLoad = bundle.getBoolean("lazyLoad", false);
@@ -251,11 +251,13 @@ public class WebViewFragment extends BaseFragment implements DownloadListener {
         webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         mWebView.setWebChromeClient(new ChromeClient());
         mWebView.setWebViewClient(new Client());
-        mWebView.addJavascriptInterface(new TiebaLiteJavaScript(mWebView), "TiebaLiteJsBridge");
+        if (!isLoginFlow()) {
+            mWebView.addJavascriptInterface(new TiebaLiteJavaScript(mWebView), "TiebaLiteJsBridge");
+        }
         mWebView.setBackgroundColor(Color.TRANSPARENT);
         mWebView.setDownloadListener(this);
         CookieManager.getInstance().setAcceptCookie(true);
-        if (!lazyLoad) {
+        if (!lazyLoad && savedInstanceState == null) {
             mWebView.loadUrl(mUrl);
         }
         ThemeUtil.setTranslucentThemeWebViewBackground(mWebView);
@@ -263,6 +265,7 @@ public class WebViewFragment extends BaseFragment implements DownloadListener {
     }
 
     private void injectJavaScript() {
+        if (isLoginFlow()) return;
         if (mWebView == null) return;
         String nowTheme = ThemeUtil.getTheme(getAttachContext());
         String url = mWebView.getUrl();
@@ -330,6 +333,14 @@ public class WebViewFragment extends BaseFragment implements DownloadListener {
 
     private class Client extends WebViewClient {
         @Override
+        public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+            super.doUpdateVisitedHistory(view, url, isReload);
+            if (getAttachContext() instanceof WebViewListener) {
+                ((WebViewListener) getAttachContext()).onVisitedHistoryChanged(view, url);
+            }
+        }
+
+        @Override
         public void onPageFinished(WebView view, String url) {
             if (getAttachContext() instanceof WebViewListener) {
                 ((WebViewListener) getAttachContext()).onPageFinished(view, url);
@@ -350,7 +361,7 @@ public class WebViewFragment extends BaseFragment implements DownloadListener {
                 ((WebViewListener) getAttachContext()).onPageStarted(view, url, favicon);
             }
             if (enableSwipeRefresh) swipeRefreshLayout.setRefreshing(true);
-            if (AccountUtil.isLoggedIn(getAttachContext()) && !activityName.startsWith("LoginActivity") && !activityName.startsWith("UpdateInfoActivity")) {
+            if (!isLoginFlow() && AccountUtil.isLoggedIn(getAttachContext())) {
                 String cookieStr = AccountUtil.getBdussCookie(getAttachContext());
                 CookieManager.getInstance().setCookie(url, cookieStr);
             }
@@ -358,13 +369,19 @@ public class WebViewFragment extends BaseFragment implements DownloadListener {
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            if (isLoginFlow() && URLUtil.isNetworkUrl(request.getUrl().toString())) return false;
             return navigationHelper.interceptWebViewRequest(view, request);
         }
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, String url) {
+            if (isLoginFlow() && URLUtil.isNetworkUrl(url)) return false;
             return navigationHelper.interceptWebViewRequest(view, url);
         }
+    }
+
+    private boolean isLoginFlow() {
+        return "LoginActivity".equals(activityName) || "UpdateInfoActivity".equals(activityName);
     }
 
     private class ChromeClient extends WebChromeClient {

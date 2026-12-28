@@ -541,4 +541,6 @@ interface ITiebaApi {
             sortType: ForumSortType = ForumSortType.REPLY_TIME,
             pageSize: Int = 30
     ): Call<ForumBean>
+
+    fun forumTeam(forumId: String): Call<ForumTeam>
 }

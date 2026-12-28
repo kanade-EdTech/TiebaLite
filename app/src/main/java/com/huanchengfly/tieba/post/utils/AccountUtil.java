@@ -15,6 +15,7 @@ import com.huanchengfly.tieba.post.api.interfaces.CommonCallback;
 import com.huanchengfly.tieba.post.api.retrofit.exception.TiebaException;
 import com.huanchengfly.tieba.post.models.MyInfoBean;
 import com.huanchengfly.tieba.post.models.database.Account;
+import com.huanchengfly.tieba.post.sign.SignJobs;
 
 import org.litepal.LitePal;
 
@@ -68,8 +69,13 @@ public class AccountUtil {
     }
 
     public static boolean switchUser(@NonNull Context context, int id) {
-        context.sendBroadcast(new Intent().setAction(ACTION_SWITCH_ACCOUNT));
-        return context.getSharedPreferences("accountData", Context.MODE_PRIVATE).edit().putInt("now", id).commit();
+        Account previous = getLoginInfo(context);
+        boolean saved = context.getSharedPreferences("accountData", Context.MODE_PRIVATE).edit().putInt("now", id).commit();
+        if (saved && previous != null && previous.getId() != id) {
+            SignJobs.cancel(context, previous.getUid(), false);
+        }
+        if (saved) context.sendBroadcast(new Intent().setAction(ACTION_SWITCH_ACCOUNT));
+        return saved;
     }
 
     public static void updateUserInfo(@NonNull Context context, CommonCallback<MyInfoBean> commonCallback) {
@@ -82,17 +88,19 @@ public class AccountUtil {
     }
 
     public static boolean updateLoginInfo(@NonNull String cookie) {
-        String[] bdussSplit = cookie.split("BDUSS=");
-        String[] sTokenSplit = cookie.split("STOKEN=");
-        if (bdussSplit.length > 1 && sTokenSplit.length > 1) {
-            String bduss = bdussSplit[1].split(";")[0];
-            String sToken = sTokenSplit[1].split(";")[0];
-            Account account = getAccountInfoByBduss(bduss);
-            if (account != null) {
-                account.setsToken(sToken)
-                        .setCookie(cookie)
-                        .update(account.getId());
-                return true;
+        String bduss = LoginCookies.value(cookie, "BDUSS");
+        String sToken = LoginCookies.value(cookie, "STOKEN");
+        if (bduss != null && sToken != null) {
+            try {
+                Account account = getAccountInfoByBduss(bduss);
+                if (account != null) {
+                    return account.setsToken(sToken)
+                            .setCookie(cookie)
+                            .update(account.getId()) > 0;
+                }
+            } catch (RuntimeException e) {
+                // Keep the retry path available without logging credential-bearing SQL.
+                return false;
             }
         }
         return false;
@@ -102,43 +110,7 @@ public class AccountUtil {
         TiebaApi.getInstance().myInfo(AccountUtil.getBdussCookie(bduss)).enqueue(new Callback<MyInfoBean>() {
             @Override
             public void onResponse(@NonNull Call<MyInfoBean> call, @NonNull Response<MyInfoBean> response) {
-                MyInfoBean myInfoBean = response.body();
-                if (myInfoBean == null) {
-                    if (commonCallback != null)
-                        commonCallback.onFailure(Error.ERROR_UNKNOWN, "未知错误");
-                    return;
-                }
-                if (!myInfoBean.getData().isLogin()) {
-                    if (commonCallback != null)
-                        commonCallback.onFailure(Error.ERROR_LOGGED_IN_EXPIRED, "登录已过期");
-                    return;
-                }
-                String id = String.valueOf(myInfoBean.getData().getUid());
-                Account account = getAccountInfoByBduss(bduss);
-                if (account == null) account = getAccountInfoByUid(id);
-                if (account == null) {
-                    account = new Account()
-                            .setBduss(bduss)
-                            .setPortrait(myInfoBean.getData().getAvatarUrl())
-                            .setUid(id)
-                            .setTbs(myInfoBean.getData().getTbs())
-                            .setItbTbs(myInfoBean.getData().getItbTbs())
-                            .setName(myInfoBean.getData().getName())
-                            .setNameShow(myInfoBean.getData().getShowName());
-                    account.save();
-                    return;
-                }
-                account.setBduss(bduss)
-                        .setPortrait(myInfoBean.getData().getAvatarUrl())
-                        .setTbs(myInfoBean.getData().getTbs())
-                        .setItbTbs(myInfoBean.getData().getItbTbs())
-                        .setUid(String.valueOf(myInfoBean.getData().getUid()))
-                        .setName(myInfoBean.getData().getName())
-                        .setNameShow(myInfoBean.getData().getShowName())
-                        .update(account.getId());
-                if (commonCallback != null) {
-                    commonCallback.onSuccess(myInfoBean);
-                }
+                saveUserInfo(bduss, response.body(), ACCOUNT_STORE, commonCallback);
             }
 
             @Override
@@ -154,11 +126,73 @@ public class AccountUtil {
         });
     }
 
+    interface AccountStore {
+        Account find(String bduss, String uid);
+        boolean save(Account account, boolean isNew);
+    }
+
+    private static final AccountStore ACCOUNT_STORE = new AccountStore() {
+        @Override
+        public Account find(String bduss, String uid) {
+            Account account = getAccountInfoByBduss(bduss);
+            return account != null ? account : getAccountInfoByUid(uid);
+        }
+
+        @Override
+        public boolean save(Account account, boolean isNew) {
+            return isNew ? account.save() : account.update(account.getId()) > 0;
+        }
+    };
+
+    // Shared completion path guarantees a callback for both new and existing accounts.
+    static void saveUserInfo(String bduss, MyInfoBean info, AccountStore store,
+                             @Nullable CommonCallback<MyInfoBean> callback) {
+        if (info == null || info.getData() == null || info.getErrorCode() != 0) {
+            if (callback != null) callback.onFailure(Error.ERROR_UNKNOWN, "无法获取用户信息，请重试");
+            return;
+        }
+        if (!info.getData().isLogin() || info.getData().getUid() <= 0) {
+            if (callback != null) callback.onFailure(Error.ERROR_LOGGED_IN_EXPIRED, "登录已过期");
+            return;
+        }
+        boolean saved;
+        try {
+            String uid = String.valueOf(info.getData().getUid());
+            Account account = store.find(bduss, uid);
+            boolean isNew = account == null;
+            if (isNew) account = new Account();
+            // Credentials for a previous BDUSS must not survive renewal of this account.
+            if (!bduss.equals(account.getBduss())) {
+                account.setsToken(null).setCookie(null);
+                if (!isNew) {
+                    account.setToDefault("sToken");
+                    account.setToDefault("cookie");
+                }
+            }
+            account.setBduss(bduss)
+                    .setPortrait(info.getData().getAvatarUrl())
+                    .setUid(uid)
+                    .setTbs(info.getData().getTbs())
+                    .setItbTbs(info.getData().getItbTbs())
+                    .setName(info.getData().getName())
+                    .setNameShow(info.getData().getShowName());
+            saved = store.save(account, isNew);
+        } catch (RuntimeException e) {
+            // Database exceptions may contain credentials; report a generic failure.
+            saved = false;
+        }
+        if (callback != null) {
+            if (saved) callback.onSuccess(info);
+            else callback.onFailure(Error.ERROR_UNKNOWN, "无法保存登录信息，请重试");
+        }
+    }
+
     @SuppressWarnings("ApplySharedPref")
     public static void exit(@NonNull Context context) {
         List<Account> accounts = getAllAccounts();
         Account account = getLoginInfo(context);
         if (account == null) return;
+        SignJobs.cancel(context, account.getUid(), true);
         account.delete();
         CookieManager.getInstance().removeAllCookies(null);
         if (accounts.size() > 1) {

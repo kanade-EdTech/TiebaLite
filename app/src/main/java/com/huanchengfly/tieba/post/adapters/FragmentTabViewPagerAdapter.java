@@ -1,5 +1,8 @@
 package com.huanchengfly.tieba.post.adapters;
 
+import android.view.ViewGroup;
+
+import androidx.annotation.NonNull;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentPagerAdapter;
@@ -17,6 +20,15 @@ public class FragmentTabViewPagerAdapter extends FragmentPagerAdapter {
         super(fm);
         fragments = new ArrayList<>();
         titles = new ArrayList<>();
+    }
+
+    @NonNull
+    @Override
+    public Object instantiateItem(@NonNull ViewGroup container, int position) {
+        // FragmentManager may have restored a different instance after recreation.
+        Fragment fragment = (Fragment) super.instantiateItem(container, position);
+        fragments.set(position, fragment);
+        return fragment;
     }
 
     @Override

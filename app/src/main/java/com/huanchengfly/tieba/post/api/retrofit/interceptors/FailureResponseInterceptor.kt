@@ -36,7 +36,8 @@ object FailureResponseInterceptor : Interceptor {
             inputStreamReader.close()
         }
 
-        if (jsonObject.errorCode != null && jsonObject.errorCode != 0) {
+        if (jsonObject != null && jsonObject.errorCode != null && jsonObject.errorCode != 0) {
+            response.close()
             throw TiebaApiException(jsonObject)
         }
         return response

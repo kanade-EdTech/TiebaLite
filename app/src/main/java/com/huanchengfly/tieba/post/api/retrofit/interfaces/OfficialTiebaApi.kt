@@ -17,7 +17,7 @@ import retrofit2.http.POST
 
 @Obfuscate
 interface OfficialTiebaApi {
-    @POST("/c/f/pb/page")
+    @POST("https://tiebac.baidu.com/c/f/pb/page")
     @FormUrlEncoded
     fun threadContent(
             @Field("kz") threadId: String,
@@ -36,7 +36,7 @@ interface OfficialTiebaApi {
             @Field("scr_w") scr_w: String = getScreenWidth().toString()
     ): Call<ThreadContentBean>
 
-    @POST("/c/f/pb/page")
+    @POST("https://tiebac.baidu.com/c/f/pb/page")
     @FormUrlEncoded
     fun threadContent(
             @Field("kz") threadId: String,

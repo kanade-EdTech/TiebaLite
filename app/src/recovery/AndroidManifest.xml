@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="Tieba Lite · Recovery Test" tools:replace="android:label">
+        <provider android:name="androidx.core.content.FileProvider" tools:node="remove" />
+        <provider
+            android:name="com.huanchengfly.tieba.post.sign.RecoveryFixture"
+            android:authorities="${applicationId}.fixture"
+            android:exported="false"
+            android:initOrder="100" />
+        <activity
+            android:name="com.huanchengfly.tieba.post.activities.OKSignActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+    </application>
+</manifest>

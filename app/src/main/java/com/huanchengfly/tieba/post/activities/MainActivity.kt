@@ -40,7 +40,6 @@ import com.huanchengfly.tieba.post.api.models.NewUpdateBean
 import com.huanchengfly.tieba.post.fragments.ForumListFragment
 import com.huanchengfly.tieba.post.fragments.MessageFragment
 import com.huanchengfly.tieba.post.fragments.MyInfoFragment
-import com.huanchengfly.tieba.post.fragments.PersonalizedFeedFragment
 import com.huanchengfly.tieba.post.getColorCompat
 import com.huanchengfly.tieba.post.goToActivity
 import com.huanchengfly.tieba.post.interfaces.Refreshable
@@ -62,7 +61,6 @@ open class MainActivity : BaseActivity(), BottomNavigationView.OnNavigationItemS
     private var mSearchView: SearchView? = null
     private var lastTime: Long = 0
     private var navigationHelper: NavigationHelper? = null
-    private var hideExplore = false
     private var badgeTextView: TextView? = null
     private val newMessageReceiver: BroadcastReceiver = NewMessageReceiver()
     private val accountSwitchReceiver: BroadcastReceiver = AccountSwitchReceiver()
@@ -107,18 +105,12 @@ open class MainActivity : BaseActivity(), BottomNavigationView.OnNavigationItemS
                 mViewPager!!.setCurrentItem(0, false)
                 return true
             }
-            R.id.navbar_explore -> {
-                if (!hideExplore) {
-                    mViewPager!!.setCurrentItem(1, false)
-                }
-                return true
-            }
             R.id.navbar_msg -> {
-                mViewPager!!.setCurrentItem(if (hideExplore) 1 else 2, false)
+                mViewPager!!.setCurrentItem(1, false)
                 return true
             }
             R.id.navbar_user -> {
-                mViewPager!!.setCurrentItem(if (hideExplore) 2 else 3, false)
+                mViewPager!!.setCurrentItem(2, false)
                 return true
             }
         }
@@ -147,22 +139,14 @@ open class MainActivity : BaseActivity(), BottomNavigationView.OnNavigationItemS
         mSearchAdapter = MainSearchAdapter(this)
         mSearchAdapter!!.onSearchItemClickListener = this
         mSearchView!!.adapter = mSearchAdapter
-        val itemView = menuView!!.getChildAt(if (hideExplore) 1 else 2) as BottomNavigationItemView
+        navigationHelper = NavigationHelper.newInstance(this)
+        setSupportActionBar(mToolbar)
+        val itemView = menuView!!.getChildAt(1) as BottomNavigationItemView
         val badge = LayoutInflater.from(this@MainActivity).inflate(R.layout.layout_badge, menuView, false)
         itemView.addView(badge)
         badgeTextView = badge.findViewById(R.id.tv_msg_count)
-        navigationHelper = NavigationHelper.newInstance(this)
-        setSupportActionBar(mToolbar)
-        hideExplore = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("hideExplore", false)
-        if (hideExplore) {
-            mBottomNavigationView!!.menu.removeItem(R.id.navbar_explore)
-        }
         val fragmentHome = ForumListFragment()
         mAdapter!!.addFragment(fragmentHome)
-        if (!hideExplore) {
-            val personalizedFeedFragment = PersonalizedFeedFragment()
-            mAdapter!!.addFragment(personalizedFeedFragment)
-        }
         val messageFragment = MessageFragment.newInstance(MessageFragment.TYPE_REPLY_ME)
         mAdapter!!.addFragment(messageFragment)
         val fragmentMine = MyInfoFragment()
@@ -208,7 +192,7 @@ open class MainActivity : BaseActivity(), BottomNavigationView.OnNavigationItemS
                 appbar!!.visibility = if (baseFragment.hasOwnAppbar()) View.GONE else View.VISIBLE
                 mBottomNavigationView!!.menu.getItem(position).isChecked = true
                 mToolbar!!.title = mBottomNavigationView!!.menu.getItem(position).title
-                if (position == (if (hideExplore) 1 else 2)) {
+                if (position == 1) {
                     badgeTextView!!.visibility = View.GONE
                 }
             }
@@ -284,9 +268,10 @@ open class MainActivity : BaseActivity(), BottomNavigationView.OnNavigationItemS
                 }
             })
         }, 1000)
-        if (BaseApplication.isFirstRun) {
+        // A restored MainActivity already has its intro/login activity restored above it.
+        if (savedInstanceState == null && BaseApplication.isFirstRun) {
             goToActivity<NewIntroActivity>()
-        } else if (!AccountUtil.isLoggedIn(this)) {
+        } else if (savedInstanceState == null && !AccountUtil.isLoggedIn(this)) {
             navigationHelper!!.navigationByData(NavigationHelper.ACTION_LOGIN)
         }
         /*

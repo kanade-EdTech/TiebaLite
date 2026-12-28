@@ -51,24 +51,20 @@ public class HistoryActivity extends BaseActivity {
                     navigationHelper.navigationByData(NavigationHelper.ACTION_FORUM, dataBean.getData());
                     break;
                 case HistoryHelper.TYPE_THREAD:
+                    Map<String, String> map = new HashMap<>();
+                    map.put("tid", dataBean.getData());
+                    map.put("from", ThreadActivity.FROM_HISTORY);
                     if (dataBean.getExtras() != null) {
                         try {
                             ThreadHistoryInfoBean historyInfoBean = GsonUtil.getGson().fromJson(dataBean.getExtras(), ThreadHistoryInfoBean.class);
-                            if (historyInfoBean == null) {
-                                break;
+                            if (historyInfoBean != null) {
+                                map.put("pid", historyInfoBean.getPid());
+                                map.put("seeLz", historyInfoBean.isSeeLz() ? "1" : "0");
                             }
-                            Map<String, String> map = new HashMap<>();
-                            map.put("tid", dataBean.getData());
-                            map.put("pid", historyInfoBean.getPid());
-                            map.put("from", ThreadActivity.FROM_HISTORY);
-                            map.put("seeLz", historyInfoBean.isSeeLz() ? "1" : "0");
-                            navigationHelper.navigationByData(NavigationHelper.ACTION_THREAD, map);
-                            break;
                         } catch (JsonSyntaxException ignored) {
+                            // Older records can have an empty or incomplete reading position.
                         }
                     }
-                    Map<String, String> map = new HashMap<>();
-                    map.put("tid", dataBean.getData());
                     navigationHelper.navigationByData(NavigationHelper.ACTION_THREAD, map);
                     break;
             }

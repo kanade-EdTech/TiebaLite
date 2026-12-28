@@ -10,14 +10,14 @@ class ThreadContentLoader(
         private val lz: Boolean = false
 ) : DataLoader<ThreadContentBean> {
     override fun loadData(): ThreadContentBean? {
-        val call = TiebaApi.getInstance().threadContent(threadId = threadId, page = page, seeLz = lz)
         try {
+            val call = TiebaApi.getInstance().threadContent(threadId = threadId, page = page, seeLz = lz)
             val response = call.execute()
             if (response.isSuccessful) {
                 return response.body()
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (_: Exception) {
+            // The screen retries a failed preload through its normal request path.
         }
         return null
     }

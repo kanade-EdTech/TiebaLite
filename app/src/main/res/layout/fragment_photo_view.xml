@@ -28,4 +28,12 @@
         android:layout_width="wrap_content"
         android:layout_gravity="center"
         android:layout_height="wrap_content" />
+
+    <Button
+        android:id="@+id/photo_retry"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:text="@string/reading_picture_retry"
+        android:visibility="gone" />
 </FrameLayout>

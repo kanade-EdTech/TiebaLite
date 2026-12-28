@@ -6,11 +6,6 @@
         android:title="@string/title_main" />
 
     <item
-        android:id="@+id/navbar_explore"
-        android:icon="@drawable/ic_selector_explore"
-        android:title="@string/title_explore" />
-
-    <item
         android:id="@+id/navbar_msg"
         android:icon="@drawable/ic_selector_notifications"
         android:title="@string/title_notifications" />

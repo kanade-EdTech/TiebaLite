@@ -7,7 +7,6 @@ import android.view.View
 import android.widget.TextView
 import android.widget.Toast
 import androidx.recyclerview.widget.RecyclerView
-import androidx.recyclerview.widget.RecyclerView.OnChildAttachStateChangeListener
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import butterknife.BindView
 import cn.jzvd.Jzvd
@@ -25,7 +24,6 @@ import com.huanchengfly.tieba.post.utils.BlockUtil
 import com.huanchengfly.tieba.post.utils.ThemeUtil
 import com.huanchengfly.tieba.post.utils.Util
 import com.huanchengfly.tieba.post.widgets.ShadowLayout
-import com.huanchengfly.tieba.post.widgets.VideoPlayerStandard
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
@@ -81,18 +79,6 @@ class PersonalizedFeedFragment : BaseFragment(), PersonalizedFeedAdapter.OnRefre
                     }
                 })
             }
-            addOnChildAttachStateChangeListener(object : OnChildAttachStateChangeListener {
-                override fun onChildViewAttachedToWindow(view: View) {}
-                override fun onChildViewDetachedFromWindow(view: View) {
-                    val videoPlayerStandard: VideoPlayerStandard? = view.findViewById(R.id.forum_item_content_video)
-                    if (videoPlayerStandard != null && Jzvd.CURRENT_JZVD != null &&
-                            videoPlayerStandard.jzDataSource.containsTheUrl(Jzvd.CURRENT_JZVD.jzDataSource.currentUrl)) {
-                        if (Jzvd.CURRENT_JZVD != null && Jzvd.CURRENT_JZVD.screen != Jzvd.SCREEN_FULLSCREEN) {
-                            Jzvd.releaseAllVideos()
-                        }
-                    }
-                }
-            })
             layoutManager = MyLinearLayoutManager(attachContext)
             adapter = this@PersonalizedFeedFragment.adapter
         }

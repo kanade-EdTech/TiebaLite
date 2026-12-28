@@ -2,6 +2,7 @@ package com.huanchengfly.tieba.post.api.models
 
 import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
+import com.huanchengfly.tieba.post.api.adapters.ErrorMsgAdapter
 import com.huanchengfly.tieba.post.api.adapters.PortraitAdapter
 import com.huanchengfly.tieba.post.api.adapters.SubPostListAdapter
 import com.huanchengfly.tieba.post.models.BaseBean
@@ -11,6 +12,7 @@ class ThreadContentBean : BaseBean() {
     val errorCode: String? = null
 
     @SerializedName("error_msg")
+    @JsonAdapter(ErrorMsgAdapter::class)
     val errorMsg: String? = null
 
     @SerializedName("post_list")
@@ -207,6 +209,9 @@ class ThreadContentBean : BaseBean() {
 
         @SerializedName("is_long_pic")
         val isLongPic: String? = null
+
+        @SerializedName("is_gif")
+        val isGif: String? = null
 
         @SerializedName("voice_md5")
         val voiceMD5: String? = null

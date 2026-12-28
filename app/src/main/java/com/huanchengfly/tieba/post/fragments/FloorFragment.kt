@@ -27,9 +27,7 @@ import com.huanchengfly.tieba.post.components.transformations.RadiusTransformati
 import com.huanchengfly.tieba.post.models.ReplyInfoBean
 import com.huanchengfly.tieba.post.utils.AccountUtil
 import com.huanchengfly.tieba.post.utils.ThemeUtil
-import retrofit2.Call
-import retrofit2.Callback
-import retrofit2.Response
+import com.huanchengfly.tieba.post.reading.*
 
 class FloorFragment : BaseBottomSheetDialogFragment() {
     @BindView(R.id.toolbar)
@@ -44,7 +42,10 @@ class FloorFragment : BaseBottomSheetDialogFragment() {
     private var pid = ""
     private var spid: String? = null
     private var jump = false
-    private var pn = 1
+    private val pager = ReadingPager()
+    private val position = ReadingPosition()
+    private lateinit var status: ReadingStatus
+    private var restored: PageTarget? = null
     private var mLayoutManager: LinearLayoutManager? = null
     private val replyReceiver: BroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -60,20 +61,20 @@ class FloorFragment : BaseBottomSheetDialogFragment() {
 
     @OnClick(R.id.floor_reply_bar)
     fun onReplyBarClick(view: View) {
-        if (dataBean == null) {
+        val data = dataBean ?: return
+        val post = data.post ?: return
+        val forum = data.forum ?: return
+        val account = AccountUtil.getLoginInfo(attachContext)
+        val tbs = data.anti?.tbs
+        if (account == null || tbs.isNullOrBlank()) {
+            Toast.makeText(attachContext, R.string.toast_please_login, Toast.LENGTH_SHORT).show()
             return
         }
-        val floor = dataBean!!.post!!.floor.toInt()
+        val floor = post.floor?.toIntOrNull() ?: return
         val pn = floor - floor % 30
         startActivity(Intent(attachContext, ReplyActivity::class.java).putExtra("data",
-                ReplyInfoBean(dataBean!!.thread!!.id,
-                        dataBean!!.forum!!.id,
-                        dataBean!!.forum!!.name,
-                        dataBean!!.anti!!.tbs,
-                        dataBean!!.post!!.id,
-                        dataBean!!.post!!.floor,
-                        dataBean!!.post!!.author.nameShow,
-                        AccountUtil.getLoginInfo(attachContext)!!.nameShow).setPn(pn.toString()).toString()))
+                ReplyInfoBean(tid, forum.id, forum.name, tbs, post.id, post.floor,
+                        post.author?.nameShow.orEmpty(), account.nameShow).setPn(pn.toString()).toString()))
     }
 
     override fun onStart() {
@@ -92,10 +93,12 @@ class FloorFragment : BaseBottomSheetDialogFragment() {
         super.onCreate(savedInstanceState)
         val args = arguments
         if (args != null) {
-            tid = args.getString(PARAM_TID, null)
-            pid = args.getString(PARAM_PID, null)
+            tid = args.getString(PARAM_TID).orEmpty()
+            // A direct reply link may have supplied only spid. Later pages require the resolved pid.
+            pid = savedInstanceState?.getString(PARAM_PID) ?: args.getString(PARAM_PID).orEmpty()
             spid = args.getString(PARAM_SUB_POST_ID, null)
             jump = args.getBoolean(PARAM_JUMP, false)
+            restored = savedInstanceState?.readingTarget()
         }
     }
 
@@ -117,16 +120,33 @@ class FloorFragment : BaseBottomSheetDialogFragment() {
             setLoadingView(R.layout.layout_footer_loading)
             setLoadEndView(R.layout.layout_footer_loadend)
             setLoadFailedView(R.layout.layout_footer_load_failed)
-            setOnLoadMoreListener { load(it) }
+            openAutoLoadMore()
+            setOnLoadMoreListener { retry -> loadMore(retry) }
         }
         recyclerView.apply {
             addItemDecoration(ThreadDivider(attachContext))
             layoutManager = mLayoutManager
             adapter = recyclerViewAdapter
         }
-        if (tid.isNotEmpty() && (pid.isNotEmpty() || !spid.isNullOrEmpty())) {
-            refresh(jump)
-        }
+        recyclerView.isSaveEnabled = false
+        status = ReadingStatus(recyclerView, requireNotNull(recyclerViewAdapter))
+        if (ReadingIds.valid(tid) && (ReadingIds.valid(pid) || ReadingIds.valid(spid))) {
+            request(restored ?: PageTarget(1, locate = spid?.takeIf { ReadingIds.valid(it) }))
+            restored = null
+        } else status.show(getString(R.string.reading_floor_error))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(PARAM_PID, pid)
+        recyclerViewAdapter?.let { position.save(outState, recyclerView, it.allData.map { row -> row.id }) }
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroyView() {
+        pager.clear()
+        dataBean = null
+        recyclerViewAdapter = null
+        super.onDestroyView()
     }
 
     override fun onCreatedBehavior(behavior: BottomSheetBehavior<*>) {
@@ -152,51 +172,41 @@ class FloorFragment : BaseBottomSheetDialogFragment() {
         return R.layout.fragment_floor
     }
 
-    private fun refresh(jump: Boolean = false) {
-        TiebaApi.getInstance()
-                .floor(tid, pn, pid, spid)
-                .enqueue(object : Callback<SubFloorListBean> {
-                    override fun onFailure(call: Call<SubFloorListBean>, t: Throwable) {
-                        Toast.makeText(attachContext, t.message, Toast.LENGTH_SHORT).show()
-                        recyclerViewAdapter!!.loadFailed()
-                    }
+    private fun refresh() = request(PageTarget(1))
 
-                    override fun onResponse(call: Call<SubFloorListBean>, response: Response<SubFloorListBean>) {
-                        val subFloorListBean = response.body() ?: return
-                        dataBean = subFloorListBean
-                        recyclerViewAdapter!!.setData(subFloorListBean)
-                        if (subFloorListBean.page!!.currentPage.toInt() >= subFloorListBean.page.totalPage.toInt()) {
-                            recyclerViewAdapter!!.loadEnd()
-                        }
-                        toolbar.title = attachContext.getString(R.string.title_floor_loaded, subFloorListBean.post!!.floor)
-                        if (jump) {
-                            mLayoutManager!!.scrollToPositionWithOffset(1, 0)
-                        }
-                    }
-                })
+    private fun loadMore(retry: Boolean) {
+        if (pager.loading) return
+        val target = if (retry) pager.retry else pager.next()
+        if (target == null) return
+        if (retry && target.append) recyclerViewAdapter?.setLoadingView(R.layout.layout_footer_loading)
+        request(target)
     }
 
-    private fun load(reload: Boolean) {
-        if (!reload) {
-            pn += 1
-        }
-        TiebaApi.getInstance()
-                .floor(tid, pn, pid, spid)
-                .enqueue(object : Callback<SubFloorListBean> {
-                    override fun onFailure(call: Call<SubFloorListBean>, t: Throwable) {
-                        recyclerViewAdapter!!.loadFailed()
-                    }
-
-                    override fun onResponse(call: Call<SubFloorListBean>, response: Response<SubFloorListBean>) {
-                        val subFloorListBean = response.body() ?: return
-                        dataBean = subFloorListBean
-                        recyclerViewAdapter!!.addData(subFloorListBean)
-                        if (subFloorListBean.page!!.currentPage.toInt() >= subFloorListBean.page.totalPage.toInt()) {
-                            recyclerViewAdapter!!.loadEnd()
-                        }
-                    }
-
-                })
+    private fun request(target: PageTarget) {
+        val adapter = recyclerViewAdapter ?: return
+        if (adapter.dataCount == 0) status.show(getString(R.string.tip_loading))
+        val call = TiebaApi.getInstance().floor(tid, target.number, pid, target.locate)
+        pager.load(target, call, inspect = { it.window(tid, pid, target) }, success = { bean, page ->
+            dataBean = bean
+            pid = bean.post?.id ?: pid
+            position.record(target, page.number, adapter.dataCount)
+            if (target.append) {
+                adapter.addData(bean)
+            } else {
+                adapter.reset()
+                adapter.setData(bean)
+                toolbar.title = getString(R.string.title_floor_loaded, bean.post?.floor.orEmpty())
+                if (target.anchor != null || target.locate != null) {
+                    mLayoutManager?.restore(target.copy(anchor = target.anchor ?: target.locate), adapter.allData.map { it.id })
+                } else if (jump && adapter.dataCount > 1) {
+                    mLayoutManager?.scrollToPositionWithOffset(1, 0)
+                }
+                jump = false
+            }
+            if (!page.more) adapter.loadEnd()
+        }, failure = { error ->
+            status.failed(error, R.string.reading_floor_error) { loadMore(true) }
+        })
     }
 
     companion object {

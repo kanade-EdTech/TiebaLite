@@ -25,10 +25,14 @@ public class SearchForumAdapter extends MultiBaseAdapter<SearchForumBean.ForumIn
 
     public void setData(SearchForumBean.DataBean data) {
         List<SearchForumBean.ForumInfoBean> forumInfoBeans = new ArrayList<>();
-        if (data.getExactMatch() != null && data.getExactMatch().getForumNameShow() != null) {
+        if (data.getExactMatch() != null && data.getExactMatch().getForumNameShow() != null && data.getExactMatch().getForumName() != null) {
             forumInfoBeans.add(data.getExactMatch());
         }
-        forumInfoBeans.addAll(data.getFuzzyMatch());
+        if (data.getFuzzyMatch() != null) {
+            for (SearchForumBean.ForumInfoBean item : data.getFuzzyMatch()) {
+                if (item != null && item.getForumName() != null) forumInfoBeans.add(item);
+            }
+        }
         setNewData(forumInfoBeans);
     }
 

@@ -7,4 +7,7 @@ public interface WebViewListener {
     void onPageFinished(WebView view, String url);
 
     void onPageStarted(WebView view, String url, Bitmap favicon);
+
+    default void onVisitedHistoryChanged(WebView view, String url) {
+    }
 }

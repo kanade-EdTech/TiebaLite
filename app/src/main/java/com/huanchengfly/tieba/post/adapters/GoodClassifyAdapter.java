@@ -45,7 +45,7 @@ public class GoodClassifyAdapter extends RecyclerView.Adapter<MyViewHolder> {
     }
 
     public void setData(List<ForumPageBean.GoodClassifyBean> goodClassifyBeans) {
-        this.goodClassifyBeans = goodClassifyBeans;
+        this.goodClassifyBeans = goodClassifyBeans == null ? new ArrayList<>() : goodClassifyBeans;
         notifyDataSetChanged();
     }
 
@@ -61,10 +61,10 @@ public class GoodClassifyAdapter extends RecyclerView.Adapter<MyViewHolder> {
         TextView textView = holder.getView(R.id.classify_text);
         View view = holder.getView(R.id.classify_item);
         view.setOnClickListener(v -> {
-            setSelectedId(goodClassifyBean.getClassId());
-            notifyDataSetChanged();
+            int index = holder.getAdapterPosition();
+            if (index == RecyclerView.NO_POSITION) return;
             if (getOnSwitchListener() != null) {
-                getOnSwitchListener().onSwitch(position);
+                getOnSwitchListener().onSwitch(index);
             }
         });
         textView.setText(goodClassifyBean.getClassName());

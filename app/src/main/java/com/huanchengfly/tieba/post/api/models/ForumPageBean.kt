@@ -4,6 +4,7 @@ import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
 import com.huanchengfly.tieba.post.api.adapters.MediaAdapter
 import com.huanchengfly.tieba.post.api.adapters.PortraitAdapter
+import com.huanchengfly.tieba.post.api.adapters.VideoInfoAdapter
 import com.huanchengfly.tieba.post.models.BaseBean
 import com.huanchengfly.tieba.post.models.ErrorBean
 
@@ -222,6 +223,7 @@ class ForumPageBean : ErrorBean() {
             private set
 
         @SerializedName("video_info")
+        @JsonAdapter(VideoInfoAdapter::class)
         var videoInfo: VideoInfoBean? = null
             private set
 
@@ -315,7 +317,7 @@ class ForumPageBean : ErrorBean() {
             }
             if (abstractBeans != null) {
                 val stringBuilder = StringBuilder()
-                for (abstractBean in abstractBeans!!) {
+                for (abstractBean in abstractBeans.orEmpty().filterNotNull()) {
                     stringBuilder.append(abstractBean.text)
                 }
                 return stringBuilder.toString()

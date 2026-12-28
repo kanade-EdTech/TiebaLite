@@ -66,10 +66,10 @@ public class StringUtil {
     }
 
     public static String getAvatarUrl(String portrait) {
-        if (TextUtils.isEmpty(portrait)) {
+        if (portrait == null || portrait.isEmpty()) {
             return "";
         }
-        if (portrait.startsWith("http://tb.himg.baidu.com/sys/portrait/item/")) {
+        if (portrait.startsWith("https://") || portrait.startsWith("http://")) {
             return portrait;
         }
         return "http://tb.himg.baidu.com/sys/portrait/item/" + portrait;

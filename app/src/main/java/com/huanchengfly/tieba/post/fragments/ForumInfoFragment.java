@@ -30,7 +30,8 @@ import com.huanchengfly.tieba.post.components.spans.MyURLSpan;
 import com.huanchengfly.tieba.post.components.spans.MyUserSpan;
 import com.huanchengfly.tieba.post.interfaces.Refreshable;
 import com.huanchengfly.tieba.post.interfaces.ScrollTopable;
-import com.huanchengfly.tieba.post.utils.AnimUtil;
+import com.huanchengfly.tieba.post.activities.ForumActivity;
+import com.huanchengfly.tieba.post.api.models.ForumTeam;
 import com.huanchengfly.tieba.post.utils.DisplayUtil;
 import com.huanchengfly.tieba.post.utils.ThemeUtil;
 import com.huanchengfly.tieba.post.utils.Util;
@@ -71,6 +72,8 @@ public class ForumInfoFragment extends BaseFragment implements Refreshable, Scro
     private ForumPageBean mDataBean;
     private View content;
     private SwipeRefreshLayout mRefreshLayout;
+    private ForumAssistants assistants;
+    private Call<ForumBean> infoCall;
 
     public ForumInfoFragment() {
     }
@@ -87,7 +90,7 @@ public class ForumInfoFragment extends BaseFragment implements Refreshable, Scro
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Bundle bundle = getArguments();
-        if (savedInstanceState == null && bundle != null) {
+        if (bundle != null) {
             forumName = bundle.getString(PARAM_FORUM_NAME);
         }
     }
@@ -113,15 +116,30 @@ public class ForumInfoFragment extends BaseFragment implements Refreshable, Scro
 
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
-        super.onViewCreated(view, savedInstanceState);
         mRefreshLayout = (SwipeRefreshLayout) view;
         ThemeUtil.setThemeForSwipeRefreshLayout(mRefreshLayout);
         mRefreshLayout.setOnRefreshListener(this::refresh);
         content = view.findViewById(R.id.content);
-        content.setVisibility(View.GONE);
+        title.setText(getString(R.string.title_forum, forumName));
+        assistants = new ForumAssistants(view, this::refresh);
         managers.setMovementMethod(LinkMovementMethod.getInstance());
         friendForumsRecyclerView.setLayoutManager(new LinearLayoutManager(getAttachContext()));
         zyqDefine.setMovementMethod(LinkMovementMethod.getInstance());
+        // BaseFragment may synchronously call onFragmentFirstVisible here.
+        super.onViewCreated(view, savedInstanceState);
+        if (getUserVisibleHint() && infoCall == null && mDataBean == null) refresh();
+    }
+
+    @Override
+    public void onDestroyView() {
+        if (infoCall != null) infoCall.cancel();
+        infoCall = null;
+        assistants.cancel();
+        assistants = null;
+        mDataBean = null;
+        content = null;
+        mRefreshLayout = null;
+        super.onDestroyView();
     }
 
     @Override
@@ -175,18 +193,30 @@ public class ForumInfoFragment extends BaseFragment implements Refreshable, Scro
     }
 
     private void refresh() {
+        if (mRefreshLayout == null) return;
+        if (infoCall != null) infoCall.cancel();
+        String currentId = getActivity() instanceof ForumActivity
+                ? ((ForumActivity) getActivity()).getCurrentForumId() : null;
+        boolean loadingTeam = ForumTeam.validId(currentId);
+        if (loadingTeam) assistants.load(currentId);
         mRefreshLayout.setRefreshing(true);
-        TiebaApi.getInstance()
-                .webForumPage(forumName, 1, null, ForumSortType.REPLY_TIME, 30)
-                .enqueue(new Callback<ForumBean>() {
+        infoCall = TiebaApi.getInstance().webForumPage(forumName, 1, null, ForumSortType.REPLY_TIME, 30);
+        infoCall.enqueue(new Callback<ForumBean>() {
                     @Override
                     public void onResponse(Call<ForumBean> call, Response<ForumBean> response) {
-                        ForumPageBean data = new ForumBeanCaster().cast(response.body());
+                        if (call != infoCall) return;
+                        ForumPageBean data = new ForumBeanCaster().castInfo(response.body());
+                        if (data == null || !ForumTeam.validId(data.getForum().getId())
+                                || (loadingTeam && !currentId.equals(data.getForum().getId()))) {
+                            onFailure(call, new IllegalStateException("Invalid forum information"));
+                            return;
+                        }
+                        infoCall = null;
+                        if (!loadingTeam) assistants.load(data.getForum().getId());
                         if (getAttachContext() instanceof ForumFragment.OnRefreshedListener) {
                             ((ForumFragment.OnRefreshedListener) getAttachContext()).onSuccess(data);
                         }
                         mRefreshLayout.setRefreshing(false);
-                        AnimUtil.alphaIn(content).start();
                         mDataBean = data;
                         title.setText(getAttachContext().getString(R.string.title_forum, data.getForum().getName()));
                         slogan.setText(data.getForum().getSlogan());
@@ -214,6 +244,7 @@ public class ForumInfoFragment extends BaseFragment implements Refreshable, Scro
                             mManagersView.setVisibility(View.VISIBLE);
                             SpannableStringBuilder managersBuilder = new SpannableStringBuilder();
                             for (ForumPageBean.ManagerBean managerBean : data.getForum().getManagers()) {
+                                if (managerBean == null || managerBean.getName() == null) continue;
                                 managersBuilder.append(getUserContent(managerBean.getName(), managerBean.getId()));
                                 if (data.getForum().getManagers().indexOf(managerBean) < data.getForum().getManagers().size() - 1)
                                     managersBuilder.append("\n");
@@ -226,6 +257,9 @@ public class ForumInfoFragment extends BaseFragment implements Refreshable, Scro
 
                     @Override
                     public void onFailure(@NotNull Call<ForumBean> call, @NotNull Throwable t) {
+                        if (call != infoCall) return;
+                        infoCall = null;
+                        if (!loadingTeam) assistants.unavailable();
                         int code = t instanceof TiebaException ? ((TiebaException) t).getCode() : -1;
                         String error = t.getMessage();
                         if (getAttachContext() instanceof ForumFragment.OnRefreshedListener) {

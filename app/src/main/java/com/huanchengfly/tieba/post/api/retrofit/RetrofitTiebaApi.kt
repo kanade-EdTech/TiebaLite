@@ -4,6 +4,7 @@ import android.os.Build
 import android.webkit.WebSettings
 import com.huanchengfly.tieba.post.api.Header
 import com.huanchengfly.tieba.post.api.Param
+import com.huanchengfly.tieba.post.api.models.ForumTeam
 import com.huanchengfly.tieba.post.api.interceptors.SortAndSignInterceptor
 import com.huanchengfly.tieba.post.api.retrofit.converter.gson.GsonConverterFactory
 import com.huanchengfly.tieba.post.api.retrofit.interceptors.*
@@ -20,6 +21,10 @@ import okhttp3.ConnectionPool
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
+import retrofit2.Call
+import retrofit2.http.FieldMap
+import retrofit2.http.FormUrlEncoded
+import retrofit2.http.POST
 
 @Obfuscate
 object RetrofitTiebaApi {
@@ -45,7 +50,33 @@ object RetrofitTiebaApi {
                     Header.PRAGMA to { "no-cache" }
             )
     private val gsonConverterFactory = GsonConverterFactory.create()
-    private val sortAndSignInterceptor = SortAndSignInterceptor("tiebaclient!!!")
+    private const val CLIENT_SECRET = "tiebaclient!!!"
+    internal val sortAndSignInterceptor = SortAndSignInterceptor(CLIENT_SECRET)
+
+    private interface PublicTeamApi {
+        @FormUrlEncoded
+        @POST("c/f/forum/getBawuInfo")
+        fun getTeam(@FieldMap fields: Map<String, String>): Call<ForumTeam>
+    }
+
+    // The public roster needs neither a session nor the device parameters of the legacy APIs.
+    private val publicTeamApi by lazy {
+        Retrofit.Builder()
+                .baseUrl("https://tiebac.baidu.com/")
+                .client(OkHttpClient.Builder().followRedirects(false).connectionPool(connectionPool).build())
+                .addConverterFactory(gsonConverterFactory)
+                .build().create(PublicTeamApi::class.java)
+    }
+
+    @JvmStatic
+    fun forumTeam(forumId: String): Call<ForumTeam> {
+        require(ForumTeam.validId(forumId))
+        val fields = sortedMapOf("_client_type" to "2", "_client_version" to "12.64.1.1",
+                "forum_id" to forumId)
+        val raw = fields.entries.joinToString("") { "${it.key}=${it.value}" }
+        fields["sign"] = sortAndSignInterceptor.calculateSign(raw, CLIENT_SECRET)
+        return publicTeamApi.getTeam(fields)
+    }
 
     val NEW_TIEBA_API: NewTiebaApi by lazy {
         createAPI<NewTiebaApi>("http://c.tieba.baidu.com/",

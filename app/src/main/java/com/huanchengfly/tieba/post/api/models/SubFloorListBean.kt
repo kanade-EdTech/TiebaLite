@@ -1,12 +1,15 @@
 package com.huanchengfly.tieba.post.api.models
 
+import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
+import com.huanchengfly.tieba.post.api.adapters.ErrorMsgAdapter
 
 data class SubFloorListBean(
         @SerializedName("error_code")
         val errorCode: String,
         @SerializedName("error_msg")
-        val errorMsg: String,
+        @JsonAdapter(ErrorMsgAdapter::class)
+        val errorMsg: String?,
         @SerializedName("subpost_list")
         val subPostList: List<PostInfo>?,
         val post: PostInfo?,

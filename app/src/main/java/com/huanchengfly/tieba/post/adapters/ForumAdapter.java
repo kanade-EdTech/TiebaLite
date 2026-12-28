@@ -8,7 +8,7 @@ import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
-import android.widget.Toast;
+import com.huanchengfly.tieba.post.reading.ReadingIds;
 import androidx.cardview.widget.CardView;
 import androidx.gridlayout.widget.GridLayout;
 import androidx.recyclerview.widget.RecyclerView;
@@ -46,14 +46,11 @@ public class ForumAdapter extends MultiBaseAdapter<ForumPageBean.ThreadBean> {
     private ForumPageBean data;
     private Map<String, ForumPageBean.UserBean> userBeanMap;
     private GoodClassifyAdapter goodClassifyAdapter;
-    private List<Long> ids;
-    private boolean good;
+    private final ReadingIds ids = new ReadingIds();
 
     public ForumAdapter(Context context, boolean isGood) {
         super(context, null, true);
-        ids = new ArrayList<>();
         userBeanMap = new HashMap<>();
-        good = isGood;
         if (isGood) {
             View goodView = Util.inflate(mContext, R.layout.layout_header_forum_good);
             if (goodView != null) {
@@ -69,24 +66,29 @@ public class ForumAdapter extends MultiBaseAdapter<ForumPageBean.ThreadBean> {
     }
 
     public void setOnSwitchListener(OnSwitchListener onSwitchListener) {
-        if (good) goodClassifyAdapter.setOnSwitchListener(onSwitchListener);
+        if (goodClassifyAdapter != null) goodClassifyAdapter.setOnSwitchListener(onSwitchListener);
     }
 
     @Override
     public long getItemId(int position) {
-        if (position > 1) {
-            int p = position - 2;
-            if (p < getDataCount()) {
-                return Long.valueOf(getData(p).getId());
-            }
+        int index = position - getHeaderCount();
+        if (index >= 0 && index < getDataCount()) return Long.parseLong(getData(index).getTid());
+        return position < getHeaderCount() ? -2L : -3L;
+    }
+
+    public int getReadingHeaders() {
+        return getHeaderCount();
+    }
+
+    public void selectCategory(String id) {
+        if (goodClassifyAdapter != null) {
+            goodClassifyAdapter.setSelectedId(id);
+            goodClassifyAdapter.notifyDataSetChanged();
         }
-        return position;
     }
 
     private void refreshGood() {
-        if (data == null || !good) {
-            return;
-        }
+        if (data == null || goodClassifyAdapter == null) return;
         goodClassifyAdapter.setData(data.getForum().getGoodClassify());
     }
 
@@ -110,58 +112,39 @@ public class ForumAdapter extends MultiBaseAdapter<ForumPageBean.ThreadBean> {
     }
 
     public void setData(ForumPageBean data) {
-        if (data.getThreadList() == null) {
-            Toast.makeText(mContext, R.string.toast_cannot_view, Toast.LENGTH_SHORT).show();
-            return;
-        }
         this.data = data;
-        ids = new ArrayList<>();
-        List<ForumPageBean.ThreadBean> threadBeans = new ArrayList<>();
-        for (ForumPageBean.ThreadBean threadBean : data.getThreadList()) {
-            long id = Long.valueOf(threadBean.getId());
-            if (!ids.contains(id) && !needBlock(threadBean)) {
-                ids.add(id);
-                threadBeans.add(threadBean);
-            }
-        }
-        setNewData(threadBeans);
-        addUser(data.getUserList());
+        ids.clear();
+        userBeanMap.clear();
+        setNewData(rows(data));
         refreshGood();
     }
 
     public void addData(ForumPageBean data) {
-        if (data.getThreadList() == null) {
-            Toast.makeText(mContext, R.string.toast_cannot_view, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        this.data = data;
-        addUser(data.getUserList());
-        List<ForumPageBean.ThreadBean> threadBeans = new ArrayList<>();
-        for (ForumPageBean.ThreadBean threadBean : data.getThreadList()) {
-            long id = Long.valueOf(threadBean.getId());
-            if (!ids.contains(id) && !needBlock(threadBean)) {
-                ids.add(id);
-                threadBeans.add(threadBean);
-            }
-        }
-        setLoadMoreData(threadBeans);
-        refreshGood();
+        if (getDataCount() == 0) setNewData(rows(data));
+        else setLoadMoreData(rows(data));
     }
 
-    private void addUser(List<ForumPageBean.UserBean> data) {
-        for (ForumPageBean.UserBean userBean : data) {
-            if (userBeanMap.get(userBean.getId()) == null) {
-                userBeanMap.put(userBean.getId(), userBean);
+    private List<ForumPageBean.ThreadBean> rows(ForumPageBean page) {
+        if (page.getUserList() != null) {
+            for (ForumPageBean.UserBean user : page.getUserList()) {
+                if (user != null && user.getId() != null) userBeanMap.put(user.getId(), user);
             }
         }
+        List<ForumPageBean.ThreadBean> rows = new ArrayList<>();
+        for (ForumPageBean.ThreadBean item : page.getThreadList()) {
+            if (item == null) continue;
+            String id = ReadingIds.valid(item.getTid()) ? item.getTid() : item.getId();
+            if (ids.add(id) && !needBlock(item)) rows.add(item.setTid(id).setId(id));
+        }
+        return rows;
     }
 
     private void setListenerForImageView(List<ForumPageBean.MediaInfoBean> mediaInfoBeans, ImageView imageView, int position, ForumPageBean.ThreadBean threadBean) {
         List<PhotoViewBean> photoViewBeans = new ArrayList<>();
         for (ForumPageBean.MediaInfoBean media : mediaInfoBeans) {
             photoViewBeans.add(new PhotoViewBean(ImageUtil.getNonNullString(media.getBigPic(), media.getSrcPic(), media.getOriginPic()),
-                    ImageUtil.getNonNullString(media.getOriginPic(), media.getSrcPic(), media.getBigPic()),
-                    "1".equals(media.isLongPic())));
+                    ImageUtil.getNonNullString(media.getOriginPic(), media.getBigPic(), media.getSrcPic()),
+                    "1".equals(media.isLongPic()), null, "1".equals(media.isGif())));
         }
         ImageUtil.initImageView(imageView,
                 photoViewBeans,
@@ -175,7 +158,7 @@ public class ForumAdapter extends MultiBaseAdapter<ForumPageBean.ThreadBean> {
 
     private void load(ForumPageBean.MediaInfoBean mediaInfoBean, ImageView imageView) {
         imageView.setVisibility(View.VISIBLE);
-        String url = ImageUtil.getUrl(mContext, true, mediaInfoBean.getOriginPic(), mediaInfoBean.getSrcPic());
+        String url = ImageUtil.getUrl(mContext, true, mediaInfoBean.getOriginPic(), mediaInfoBean.getBigPic(), mediaInfoBean.getSrcPic());
         if ("3".equals(mediaInfoBean.getType())) {
             ImageUtil.load(imageView, ImageUtil.LOAD_TYPE_NO_RADIUS, url);
         }
@@ -223,8 +206,13 @@ public class ForumAdapter extends MultiBaseAdapter<ForumPageBean.ThreadBean> {
                 NavigationHelper.toUserSpaceWithAnim(mContext, userBean.getId(), userBean.getPortrait(), v);
             });
             viewHolder.setText(R.id.forum_item_user_name, StringUtil.getUsernameString(mContext, userBean.getName(), userBean.getNameShow()));
-            viewHolder.setText(R.id.forum_item_user_time, Util.getTime(threadBean.getLastTimeInt()));
+            viewHolder.setText(R.id.forum_item_user_time, ReadingIds.valid(threadBean.getLastTimeInt()) ? Util.getTime(threadBean.getLastTimeInt()) : "");
             ImageUtil.load(viewHolder.getView(R.id.forum_item_user_avatar), ImageUtil.LOAD_TYPE_AVATAR, userBean.getPortrait());
+        } else {
+            viewHolder.setText(R.id.forum_item_user_name, threadBean.getAuthorId());
+            viewHolder.setText(R.id.forum_item_user_time, "");
+            viewHolder.getView(R.id.forum_item_user_avatar).setOnClickListener(null);
+            ImageUtil.load(viewHolder.getView(R.id.forum_item_user_avatar), ImageUtil.LOAD_TYPE_AVATAR, "");
         }
         switch (type) {
             case TYPE_THREAD_SINGLE_PIC:
@@ -240,7 +228,7 @@ public class ForumAdapter extends MultiBaseAdapter<ForumPageBean.ThreadBean> {
                         imageView.setMarkText("");
                         imageView.setMarkVisible(false);
                     }
-                    ImageUtil.load(imageView, ImageUtil.LOAD_TYPE_SMALL_PIC, ImageUtil.getUrl(mContext, true, mediaInfoBean.getOriginPic(), mediaInfoBean.getSrcPic(), mediaInfoBean.getBigPic()));
+                    ImageUtil.load(imageView, ImageUtil.LOAD_TYPE_SMALL_PIC, ImageUtil.getUrl(mContext, true, mediaInfoBean.getOriginPic(), mediaInfoBean.getBigPic(), mediaInfoBean.getSrcPic()));
                 }
                 break;
             case TYPE_THREAD_MULTI_PIC:
@@ -291,7 +279,8 @@ public class ForumAdapter extends MultiBaseAdapter<ForumPageBean.ThreadBean> {
                     break;
                 }
                 VideoPlayerStandard videoPlayerStandard = viewHolder.getView(R.id.forum_item_content_video);
-                videoPlayerStandard.setLayoutParams(getLayoutParams((RelativeLayout.LayoutParams) videoPlayerStandard.getLayoutParams()));
+                View container = viewHolder.getView(R.id.forum_item_video_container);
+                container.setLayoutParams(getLayoutParams((RelativeLayout.LayoutParams) container.getLayoutParams()));
                 videoPlayerStandard.setUp(threadBean.getVideoInfo().getVideoUrl(), "");
                 ImageUtil.load(videoPlayerStandard.posterImageView, ImageUtil.LOAD_TYPE_SMALL_PIC, threadBean.getVideoInfo().getThumbnailUrl(), true);
                 break;
@@ -341,7 +330,7 @@ public class ForumAdapter extends MultiBaseAdapter<ForumPageBean.ThreadBean> {
         if ("1".equals(threadBean.isTop())) {
             return TYPE_THREAD_TOP;
         }
-        if (threadBean.getVideoInfo() != null) {
+        if (threadBean.getVideoInfo() != null && !TextUtils.isEmpty(threadBean.getVideoInfo().getVideoUrl())) {
             return TYPE_THREAD_VIDEO;
         }
         if (threadBean.getMedia() == null) {

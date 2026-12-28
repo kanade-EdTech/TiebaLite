@@ -14,6 +14,9 @@ import android.view.View
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.widget.Toolbar
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.google.android.material.snackbar.Snackbar
 import androidx.viewpager2.widget.ViewPager2
 import androidx.viewpager2.widget.ViewPager2.OnPageChangeCallback
 import butterknife.BindView
@@ -21,7 +24,9 @@ import com.google.android.material.bottomappbar.BottomAppBar
 import com.huanchengfly.tieba.post.ui.theme.utils.ThemeUtils
 import com.huanchengfly.tieba.post.api.TiebaApi.getInstance
 import com.huanchengfly.tieba.post.api.models.PicPageBean
-import com.huanchengfly.tieba.post.api.models.PicPageBean.ImgInfoBean
+import com.huanchengfly.tieba.post.reading.ReadingIds
+import com.huanchengfly.tieba.post.reading.nextPictures
+import com.huanchengfly.tieba.post.utils.Util
 import com.huanchengfly.tieba.post.R
 import com.huanchengfly.tieba.post.adapters.PhotoViewAdapter
 import com.huanchengfly.tieba.post.BaseApplication.ScreenInfo
@@ -32,7 +37,14 @@ import com.huanchengfly.tieba.post.utils.ImageUtil
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
-import java.util.*
+
+// Preserve downloaded pages on rotation without putting the entire gallery in saved state.
+internal class PhotoSession : ViewModel() {
+    var photos: List<PhotoViewBean> = emptyList()
+    var total: Int? = null
+    var finished = false
+    var loaded = false
+}
 
 class PhotoViewActivity : BaseActivity(), OnChangeBottomBarVisibilityListener, Toolbar.OnMenuItemClickListener {
     @BindView(R.id.counter)
@@ -42,91 +54,62 @@ class PhotoViewActivity : BaseActivity(), OnChangeBottomBarVisibilityListener, T
     @BindView(R.id.view_pager)
     lateinit var mViewPager: ViewPager2
 
-    private lateinit var photoViewBeans: MutableList<PhotoViewBean>
+    private lateinit var session: PhotoSession
     private lateinit var mAdapter: PhotoViewAdapter
-    private var startPosition = 0
-    private var lastIndex = 0
-    private var seeLz = false
-    private var isFrs = false
-    private var mLoading = false
-    private var loadFinished = false
+    private var pending: Call<PicPageBean>? = null
     private val autoHideRunnable = Runnable { onHide() }
-    private var amount: String? = null
-    private var forumName: String? = null
-    private var forumId: String? = null
-    private var threadId: String? = null
-    private var objType: String? = null
 
     private fun loadMore() {
-        if (loadFinished) {
-            return
-        }
-        if (mLoading) {
-            return
-        }
-        mLoading = true
-        val lastBean = photoViewBeans[photoViewBeans.size - 1]
-        getInstance().picPage(
-                forumId!!,
-                forumName!!,
-                threadId!!,
-                seeLz,
-                ImageUtil.getPicId(lastBean.originUrl), photoViewBeans.size.toString(),
-                objType!!,
-                false
-        ).enqueue(object : Callback<PicPageBean?> {
-            override fun onResponse(call: Call<PicPageBean?>, response: Response<PicPageBean?>) {
-                val data = response.body()!!
-                mLoading = false
-                amount = data.picAmount ?: "${photoViewBeans.size}"
-                updateCounter(mViewPager.currentItem)
-                val picBeans: MutableList<PicPageBean.PicBean> = ArrayList()
-                val imgInfoBeans: MutableList<ImgInfoBean> = ArrayList()
-                if (data.picList?.isNotEmpty()!!) {
-                    val index = data.picList.last().overAllIndex?.toInt()
-                    if (index != null) {
-                        loadFinished = index >= amount!!.toInt()
+        if (pending != null || session.finished || isFinishing || isDestroyed ||
+                !intent.getBooleanExtra(EXTRA_IS_FRS, false)) return
+        val forum = intent.getStringExtra(EXTRA_FORUM_ID)?.takeIf { ReadingIds.valid(it) } ?: return
+        val name = intent.getStringExtra(EXTRA_FORUM_NAME)?.takeIf { it.isNotBlank() } ?: return
+        val thread = intent.getStringExtra(EXTRA_THREAD_ID)?.takeIf { ReadingIds.valid(it) } ?: return
+        val type = intent.getStringExtra(EXTRA_OBJ_TYPE) ?: return
+        val last = session.photos.lastOrNull() ?: return
+        val cursor = ImageUtil.getPicId(last.originUrl)
+        val index = last.index?.toIntOrNull()?.takeIf { it > 0 }
+        val request = getInstance().picPage(forum, name, thread, intent.getBooleanExtra(EXTRA_SEE_LZ, false),
+                cursor, (index ?: session.photos.size).toString(), type, false)
+        pending = request
+        request.enqueue(object : Callback<PicPageBean> {
+            override fun onResponse(call: Call<PicPageBean>, response: Response<PicPageBean>) {
+                if (pending !== call || isFinishing || isDestroyed) return
+                pending = null
+                val page = response.body()?.takeIf { response.isSuccessful }
+                        ?.nextPictures(forum, cursor, index, session.photos.size, ScreenInfo.EXACT_SCREEN_HEIGHT)
+                        ?: return retryPictures()
+                if (index == null && page.anchor != null) {
+                    session.photos.forEachIndexed { i, photo ->
+                        photo.index = (page.anchor - session.photos.lastIndex + i).toString()
                     }
-                    picBeans.addAll(data.picList)
-                    picBeans.forEach {
-                        it.img?.original?.let { it1 -> imgInfoBeans.add(it1) }
-                    }
-                    lastIndex = picBeans.first().overAllIndex?.toInt()!!
-                    for (photoViewBean in photoViewBeans) {
-                        val ind = lastIndex - (photoViewBeans.size - 1 - photoViewBeans.indexOf(photoViewBean))
-                        photoViewBean.index = ind.toString()
-                    }
-                    picBeans.removeAt(0)
-                    imgInfoBeans.removeAt(0)
-                    val beans = imgInfoBeans.mapIndexed { i, it ->
-                        PhotoViewBean(it.bigCdnSrc,
-                                it.originalSrc,
-                                (it.height ?: "0").toInt() > ScreenInfo.EXACT_SCREEN_HEIGHT,
-                                picBeans[i].overAllIndex,
-                                "2" == it.format)
-                    }.toMutableList()
-                    mAdapter.insert(beans)
-                    photoViewBeans = mAdapter.data
-                    mAdapter.notifyDataSetChanged()
-                    updateCounter(mViewPager.currentItem)
-                } else {
-                    loadFinished = true
                 }
+                session.loaded = true
+                session.finished = page.finished
+                session.total = page.total ?: session.total
+                if (page.photos.isNotEmpty()) mAdapter.insert(page.photos)
+                updateCounter(mViewPager.currentItem)
             }
 
-            override fun onFailure(call: Call<PicPageBean?>, t: Throwable) {
-                mLoading = false
+            override fun onFailure(call: Call<PicPageBean>, t: Throwable) {
+                if (pending !== call || isFinishing || isDestroyed) return
+                pending = null
+                retryPictures()
             }
         })
     }
 
-    private fun loadFrs() {
-        forumName = intent.getStringExtra(EXTRA_FORUM_NAME)
-        forumId = intent.getStringExtra(EXTRA_FORUM_ID)
-        threadId = intent.getStringExtra(EXTRA_THREAD_ID)
-        seeLz = intent.getBooleanExtra(EXTRA_SEE_LZ, false)
-        objType = intent.getStringExtra(EXTRA_OBJ_TYPE)
-        loadMore()
+    private fun retryPictures() {
+        Util.createSnackbar(mViewPager, R.string.reading_picture_error, Snackbar.LENGTH_LONG)
+                .setAction(R.string.button_retry) { loadMore() }.show()
+    }
+
+    override fun onDestroy() {
+        val request = pending
+        pending = null
+        request?.cancel()
+        handler.removeCallbacks(autoHideRunnable)
+        super.onDestroy()
     }
 
     override fun getLayoutId(): Int {
@@ -142,16 +125,35 @@ class PhotoViewActivity : BaseActivity(), OnChangeBottomBarVisibilityListener, T
         if (overflowIcon != null) {
             mAppBar.overflowIcon = ThemeUtils.tintDrawable(overflowIcon, Color.WHITE)
         }
-        isFrs = intent.getBooleanExtra(EXTRA_IS_FRS, false)
-        photoViewBeans = mutableListOf()
-        startPosition = intent.getIntExtra(EXTRA_POSITION, 0)
-        val parcelables = intent.getParcelableArrayExtra(EXTRA_BEANS)!!
-        photoViewBeans.addAll(parcelables.map { it as PhotoViewBean })
-        amount = photoViewBeans.size.toString()
-        mAdapter = PhotoViewAdapter(this, photoViewBeans)
+        session = ViewModelProvider(this).get(PhotoSession::class.java)
+        var start = savedInstanceState?.getInt(EXTRA_POSITION) ?: intent.getIntExtra(EXTRA_POSITION, 0)
+        if (session.photos.isEmpty()) {
+            val initial = intent.getParcelableArrayExtra(EXTRA_BEANS).orEmpty()
+            val valid = mutableListOf<PhotoViewBean>()
+            var skipped = 0
+            initial.forEachIndexed { i, item ->
+                val photo = item as? PhotoViewBean
+                if (photo == null || photo.originUrl.isNullOrBlank() && photo.url.isNullOrBlank()) {
+                    if (i < start) skipped++
+                } else {
+                    if (photo.originUrl.isNullOrBlank()) photo.originUrl = photo.url
+                    if (photo.url.isNullOrBlank()) photo.url = photo.originUrl
+                    valid.add(photo)
+                }
+            }
+            start -= skipped
+            if (valid.isEmpty()) {
+                Toast.makeText(this, R.string.toast_load_failed, Toast.LENGTH_SHORT).show()
+                finish()
+                return
+            }
+            session.photos = valid
+        }
+        mAdapter = PhotoViewAdapter(this, session.photos)
+        session.photos = mAdapter.data
         mViewPager.adapter = mAdapter
-        mViewPager.setCurrentItem(startPosition, false)
-        updateCounter()
+        mViewPager.setCurrentItem(start.coerceIn(session.photos.indices), false)
+        updateCounter(mViewPager.currentItem)
         mViewPager.registerOnPageChangeCallback(object : OnPageChangeCallback() {
             override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
                 onShow(true)
@@ -160,14 +162,17 @@ class PhotoViewActivity : BaseActivity(), OnChangeBottomBarVisibilityListener, T
             override fun onPageSelected(position: Int) {
                 updateCounter(position)
                 onShow(true)
-                if (!mLoading && isFrs && position >= photoViewBeans.size - 1) {
+                if (position == session.photos.lastIndex) {
                     loadMore()
                 }
             }
         })
-        if (isFrs) {
-            loadFrs()
-        }
+        if (!session.loaded || mViewPager.currentItem == session.photos.lastIndex) loadMore()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(EXTRA_POSITION, mViewPager.currentItem)
+        super.onSaveInstanceState(outState)
     }
 
     override fun isNeedImmersionBar(): Boolean {
@@ -183,16 +188,16 @@ class PhotoViewActivity : BaseActivity(), OnChangeBottomBarVisibilityListener, T
         finish()
     }
 
-    private fun updateCounter(position: Int = startPosition) {
+    private fun updateCounter(position: Int) {
+        val current = session.photos.getOrNull(position) ?: return
         onShow(true)
-        if (photoViewBeans.size <= 1) {
-            mCounter.text = null
-        } else if (isFrs && lastIndex > 0) {
-            val index = photoViewBeans[position].index
-            mCounter.text = getString(R.string.tip_position, (index ?: position
-            + 1).toString(), amount)
-        } else {
-            mCounter.text = getString(R.string.tip_position, (position + 1).toString(), amount)
+        val total = session.total
+        val index = current.index?.toIntOrNull()
+        mCounter.text = when {
+            session.photos.size <= 1 && total == null -> null
+            total != null && index != null && index in 1..total ->
+                getString(R.string.tip_position, index.toString(), total.toString())
+            else -> getString(R.string.tip_position, (position + 1).toString(), session.photos.size.toString())
         }
     }
 
@@ -248,6 +253,7 @@ class PhotoViewActivity : BaseActivity(), OnChangeBottomBarVisibilityListener, T
             R.id.menu_share -> {
                 Toast.makeText(this, R.string.toast_preparing_share_pic, Toast.LENGTH_SHORT).show()
                 ImageUtil.download(this, mAdapter.getBean(mViewPager.currentItem).originUrl, mAdapter.getBean(mViewPager.currentItem).isGif, true) { uri: Uri? ->
+                    if (uri == null || isFinishing || isDestroyed) return@download
                     val intent = Intent(Intent.ACTION_SEND)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                         intent.putExtra(Intent.EXTRA_STREAM, uri)
@@ -255,7 +261,7 @@ class PhotoViewActivity : BaseActivity(), OnChangeBottomBarVisibilityListener, T
                     } else {
                         intent.putExtra(Intent.EXTRA_STREAM, uri)
                     }
-                    intent.type = Intent.normalizeMimeType("image/jpeg")
+                    intent.type = contentResolver.getType(uri) ?: "image/*"
                     val chooser = Intent.createChooser(intent, getString(R.string.title_share_pic))
                     if (intent.resolveActivity(packageManager) != null) {
                         startActivity(chooser)

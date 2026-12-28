@@ -51,6 +51,7 @@ public class PhotoViewBean extends BaseBean implements Parcelable {
         originUrl = in.readString();
         longPic = in.readInt() != 0;
         index = in.readString();
+        gif = in.readInt() != 0;
     }
 
     public boolean isGif() {
@@ -109,5 +110,6 @@ public class PhotoViewBean extends BaseBean implements Parcelable {
         dest.writeString(originUrl);
         dest.writeInt(longPic ? 1 : 0);
         dest.writeString(index);
+        dest.writeInt(gif ? 1 : 0);
     }
 }

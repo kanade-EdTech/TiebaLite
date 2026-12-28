@@ -12,7 +12,7 @@ class PicPageBean : BaseBean() {
     val picAmount: String? = null
 
     @SerializedName("pic_list")
-    val picList: List<PicBean>? = null
+    val picList: List<PicBean?>? = null
 
     class ForumBean {
         val name: String? = null

@@ -22,7 +22,7 @@ interface NewTiebaApi {
     ): Call<MsgBean>
 
     @Headers("${Header.FORCE_LOGIN}: ${Header.FORCE_LOGIN_TRUE}")
-    @POST("/c/f/post/threadstore")
+    @POST("https://tiebac.baidu.com/c/f/post/threadstore")
     @FormUrlEncoded
     fun threadStore(
             @Field("rn") pageSize: Int,

@@ -1,48 +1,53 @@
 package com.huanchengfly.tieba.post.fragments;
 
-import android.annotation.SuppressLint;
 import android.content.DialogInterface;
-import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.PointF;
 import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.AsyncTask;
 import android.os.Bundle;
 import android.view.View;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.widget.ContentLoadingProgressBar;
 
 import com.bumptech.glide.Glide;
-import com.bumptech.glide.load.DataSource;
-import com.bumptech.glide.load.engine.GlideException;
-import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.load.resource.bitmap.DownsampleStrategy;
+import com.bumptech.glide.load.resource.gif.GifDrawable;
 import com.bumptech.glide.request.RequestOptions;
 import com.bumptech.glide.request.target.CustomViewTarget;
-import com.bumptech.glide.request.target.Target;
+import com.bumptech.glide.request.target.DrawableImageViewTarget;
 import com.bumptech.glide.request.transition.Transition;
+import com.bumptech.glide.signature.ObjectKey;
 import com.davemorrissey.labs.subscaleview.ImageSource;
 import com.davemorrissey.labs.subscaleview.ImageViewState;
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView;
-import com.huanchengfly.tieba.post.BaseApplication;
 import com.huanchengfly.tieba.post.R;
 import com.huanchengfly.tieba.post.models.PhotoViewBean;
 import com.huanchengfly.tieba.post.utils.DialogUtil;
 import com.huanchengfly.tieba.post.utils.ImageUtil;
 import com.huanchengfly.tieba.post.widgets.MyPhotoView;
 
+import java.io.File;
+
 import butterknife.BindView;
 
 public class PhotoViewFragment extends BaseFragment {
     public static final String TAG = PhotoViewFragment.class.getSimpleName();
     private static final String ARG_INFO = "info";
-    private final RequestOptions requestOptions = new RequestOptions().skipMemoryCache(true);
+    private RequestOptions requestOptions = new RequestOptions()
+            .skipMemoryCache(true).downsample(DownsampleStrategy.CENTER_INSIDE);
+    private int generation;
     @BindView(R.id.photo_view)
     public MyPhotoView myPhotoView;
     @BindView(R.id.scale_image_view)
     public SubsamplingScaleImageView scaleImageView;
     @BindView(R.id.progressbar)
     public ContentLoadingProgressBar progressBar;
+    @BindView(R.id.photo_retry)
+    View retry;
     private PhotoViewBean photoViewBean;
 
     public PhotoViewFragment() {
@@ -75,12 +80,54 @@ public class PhotoViewFragment extends BaseFragment {
 
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        super.onViewCreated(view, savedInstanceState);
+        retry.setOnClickListener(v -> {
+            // A failed decode may still have written a corrupt response to Glide's data cache.
+            requestOptions = requestOptions.signature(new ObjectKey(System.nanoTime()));
+            loadPicture();
+        });
+        myPhotoView.enable();
+        myPhotoView.setOnDispatchTouchEvent(event -> showBottomBar(true));
+        myPhotoView.setOnPhotoErrorListener(error -> {
+            int failed = generation;
+            myPhotoView.post(() -> {
+                if (!active(failed)) return;
+                if (photoViewBean.isGif()) showFailure();
+                else loadTiles(++generation);
+            });
+        });
+        View.OnLongClickListener menu = v -> {
+            showBottomBar(false);
+            openDialog(photoViewBean);
+            return true;
+        };
+        View.OnClickListener close = v -> {
+            if (getActivity() != null) getActivity().finish();
+        };
+        myPhotoView.setOnLongClickListener(menu);
+        scaleImageView.setOnLongClickListener(menu);
+        myPhotoView.setOnClickListener(close);
+        scaleImageView.setOnClickListener(close);
+        scaleImageView.setMaxTileSize(1024);
+        loadPicture();
+    }
+
+    private boolean active(int request) {
+        return request == generation && getView() != null && canLoad();
+    }
+
+    private void loadPicture() {
         if (!canLoad()) return;
-        if (photoViewBean.isLongPic()) {
-            loadBySubsamplingScaleImageView();
-        } else {
-            loadByMyPhotoView();
-        }
+        retry.setVisibility(View.GONE);
+        progressBar.setVisibility(View.VISIBLE);
+        int request = ++generation;
+        if (photoViewBean.isLongPic() && !photoViewBean.isGif()) loadTiles(request);
+        else loadDrawable(photoViewBean.getOriginUrl(), request);
+    }
+
+    private void showFailure() {
+        retry.setVisibility(View.VISIBLE);
+        progressBar.setVisibility(View.GONE);
     }
 
     private void showBottomBar(boolean autoHide) {
@@ -89,127 +136,121 @@ public class PhotoViewFragment extends BaseFragment {
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private void loadByMyPhotoView() {
-        if (!canLoad()) return;
+    private void loadDrawable(Object source, int request) {
         myPhotoView.setVisibility(View.VISIBLE);
         scaleImageView.setVisibility(View.GONE);
-        myPhotoView.enable();
-        myPhotoView.setOnDispatchTouchEvent(event -> {
-            showBottomBar(true);
-        });
-        myPhotoView.setOnLongClickListener(v -> {
-            showBottomBar(false);
-            openDialog(photoViewBean);
-            return true;
-        });
-        myPhotoView.setOnClickListener(view -> {
-            if (getActivity() != null) {
-                getActivity().finish();
-            }
-        });
-        Glide.with(this)
-                .load(photoViewBean.getOriginUrl())
-                .apply(requestOptions)
-                .listener(new RequestListener<Drawable>() {
-                    @Override
-                    public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
-                        Toast.makeText(getAttachContext(), R.string.toast_load_failed, Toast.LENGTH_SHORT).show();
-                        progressBar.setVisibility(View.GONE);
-                        return false;
-                    }
-
-                    @Override
-                    public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
-                        progressBar.setVisibility(View.GONE);
-                        return false;
-                    }
-                })
-                .apply(requestOptions)
-                .into(myPhotoView);
-        myPhotoView.setOnPhotoErrorListener(e -> loadBySubsamplingScaleImageView());
-    }
-
-    private void loadBySubsamplingScaleImageView() {
-        if (!canLoad()) return;
-        myPhotoView.setVisibility(View.GONE);
-        scaleImageView.setVisibility(View.VISIBLE);
-        scaleImageView.setOnLongClickListener(v -> {
-            showBottomBar(false);
-            openDialog(photoViewBean);
-            return true;
-        });
-        scaleImageView.setOnClickListener(view -> {
-            if (getActivity() != null) {
-                getActivity().finish();
-            }
-        });
-        Glide.with(this)
-                .asBitmap()
-                .load(photoViewBean.getOriginUrl())
-                .apply(requestOptions)
-                .listener(new RequestListener<Bitmap>() {
-                    @Override
-                    public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<Bitmap> target, boolean isFirstResource) {
-                        Toast.makeText(getAttachContext(), R.string.toast_load_failed, Toast.LENGTH_SHORT).show();
-                        progressBar.setVisibility(View.GONE);
-                        return false;
-                    }
-
-                    @Override
-                    public boolean onResourceReady(Bitmap resource, Object model, Target<Bitmap> target, DataSource dataSource, boolean isFirstResource) {
-                        progressBar.setVisibility(View.GONE);
-                        return false;
-                    }
-                })
-                .into(new CustomViewTarget<SubsamplingScaleImageView, Bitmap>(scaleImageView) {
+        Glide.with(this).load(source).apply(requestOptions)
+                .into(new DrawableImageViewTarget(myPhotoView) {
                     @Override
                     public void onLoadFailed(@Nullable Drawable errorDrawable) {
+                        if (!active(request)) return;
+                        super.onLoadFailed(errorDrawable);
+                        showFailure();
                     }
 
                     @Override
-                    public void onResourceReady(@NonNull Bitmap resource, @Nullable Transition<? super Bitmap> transition) {
-                        scaleImageView.setImage(ImageSource.bitmap(resource), new ImageViewState(getInitImageScale(resource), new PointF(0, 0), 0));
+                    public void onResourceReady(@NonNull Drawable resource, @Nullable Transition<? super Drawable> transition) {
+                        if (!active(request)) return;
+                        super.onResourceReady(resource, transition);
+                        progressBar.setVisibility(View.GONE);
+                        if (resource instanceof GifDrawable) {
+                            photoViewBean.setGif(true);
+                            if (!isResumed()) ((GifDrawable) resource).stop();
+                        }
                     }
 
                     @Override
-                    protected void onResourceCleared(@Nullable Drawable placeholder) {
+                    public void onStart() {
+                        if (isResumed()) super.onStart();
                     }
                 });
     }
 
-    private float getInitImageScale(Bitmap bitmap) {
-        int width = BaseApplication.ScreenInfo.EXACT_SCREEN_WIDTH;
-        int height = BaseApplication.ScreenInfo.EXACT_SCREEN_HEIGHT;
-        float scale = 1.0f;
-        if (bitmap == null) return scale;
-        // 拿到图片的宽和高
-        int dw = bitmap.getWidth();
-        int dh = bitmap.getHeight();
-        //图片宽度大于屏幕，但高度小于屏幕，则缩小图片至填满屏幕宽
-        if (dw > width && dh <= height) {
-            scale = width * 1.0f / dw;
-        }
-        //图片宽度小于屏幕，但高度大于屏幕，则放大图片至填满屏幕宽
-        if (dw <= width && dh > height) {
-            scale = width * 1.0f / dw;
-        }
-        //图片高度和宽度都小于屏幕，则放大图片至填满屏幕宽
-        if (dw < width && dh < height) {
-            scale = width * 1.0f / dw;
-        }
-        //图片高度和宽度都大于屏幕，则缩小图片至填满屏幕宽
-        if (dw > width && dh > height) {
-            scale = width * 1.0f / dw;
-        }
-        return scale;
+    // ViewPager2 keeps adjacent fragments STARTED. Animate only the selected page.
+    @Override
+    public void onResume() {
+        super.onResume();
+        Drawable drawable = myPhotoView.getDrawable();
+        if (drawable instanceof GifDrawable) ((GifDrawable) drawable).start();
+    }
+
+    @Override
+    public void onPause() {
+        Drawable drawable = myPhotoView.getDrawable();
+        if (drawable instanceof GifDrawable) ((GifDrawable) drawable).stop();
+        super.onPause();
+    }
+
+    private void loadTiles(int request) {
+        Glide.with(this).clear(myPhotoView);
+        myPhotoView.setVisibility(View.GONE);
+        scaleImageView.setVisibility(View.VISIBLE);
+        progressBar.setVisibility(View.VISIBLE);
+        Glide.with(this).downloadOnly().load(photoViewBean.getOriginUrl()).apply(requestOptions)
+                .into(new CustomViewTarget<SubsamplingScaleImageView, File>(scaleImageView) {
+                    @Override
+                    public void onLoadFailed(@Nullable Drawable errorDrawable) {
+                        if (active(request)) showFailure();
+                    }
+
+                    @Override
+                    public void onResourceReady(@NonNull File file, @Nullable Transition<? super File> transition) {
+                        if (!active(request)) return;
+                        SubsamplingScaleImageView image = scaleImageView;
+                        AsyncTask.THREAD_POOL_EXECUTOR.execute(() -> {
+                            BitmapFactory.Options info = new BitmapFactory.Options();
+                            info.inJustDecodeBounds = true;
+                            BitmapFactory.decodeFile(file.getPath(), info);
+                            image.post(() -> {
+                                if (!active(request)) return;
+                                if (info.outWidth <= 0 || info.outHeight <= 0) {
+                                    showFailure();
+                                } else if ("image/gif".equals(info.outMimeType)) {
+                                    // A GIF sometimes arrives as a long JPEG with no format flag.
+                                    loadDrawable(file, request);
+                                } else {
+                                    showTiles(file, info.outWidth, request);
+                                }
+                            });
+                        });
+                    }
+
+                    @Override
+                    protected void onResourceCleared(@Nullable Drawable placeholder) {
+                        getView().setOnImageEventListener(null);
+                        getView().recycle();
+                    }
+                });
+    }
+
+    private void showTiles(File file, int width, int request) {
+        scaleImageView.setOnImageEventListener(new SubsamplingScaleImageView.DefaultOnImageEventListener() {
+            @Override
+            public void onImageLoaded() {
+                if (active(request)) progressBar.setVisibility(View.GONE);
+            }
+
+            @Override
+            public void onImageLoadError(Exception error) {
+                if (active(request)) showFailure();
+            }
+
+            @Override
+            public void onTileLoadError(Exception error) {
+                if (active(request)) showFailure();
+            }
+        });
+        float scale = (float) scaleImageView.getWidth() / width;
+        scaleImageView.setImage(ImageSource.uri(Uri.fromFile(file)).tilingEnabled(),
+                new ImageViewState(scale, new PointF(0, 0), 0));
     }
 
     @Override
     public void onDestroyView() {
-        super.onDestroyView();
+        generation++;
         Glide.with(this).clear(myPhotoView);
         Glide.with(this).clear(scaleImageView);
+        super.onDestroyView();
     }
 
     private boolean canLoad() {

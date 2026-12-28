@@ -6,6 +6,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
@@ -16,7 +17,8 @@ import android.net.Uri;
 import android.os.AsyncTask;
 import android.os.Build;
 import android.os.Environment;
-import android.os.ParcelFileDescriptor;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -32,10 +34,15 @@ import androidx.core.content.FileProvider;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.RequestBuilder;
+import com.bumptech.glide.load.DataSource;
+import com.bumptech.glide.load.engine.GlideException;
+import com.bumptech.glide.load.resource.bitmap.DownsampleStrategy;
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
 import com.bumptech.glide.request.FutureTarget;
+import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.RequestOptions;
 import com.bumptech.glide.request.target.Target;
+import com.bumptech.glide.signature.ObjectKey;
 import com.huanchengfly.tieba.post.R;
 import com.huanchengfly.tieba.post.activities.PhotoViewActivity;
 import com.huanchengfly.tieba.post.BaseApplication;
@@ -51,16 +58,32 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.ref.WeakReference;
-import java.nio.channels.FileChannel;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 public class ImageUtil {
+    // RadiusTransformation crops *after* decoding. Bound the intermediate image too,
+    // including when the server did not send the original aspect ratio.
+    private static final DownsampleStrategy PREVIEW_SCALE = new DownsampleStrategy() {
+        @Override
+        public float getScaleFactor(int width, int height, int targetWidth, int targetHeight) {
+            float fill = CENTER_OUTSIDE.getScaleFactor(width, height, targetWidth, targetHeight);
+            return Math.min(fill, 4096f / Math.max(width, height));
+        }
+
+        @Override
+        public SampleSizeRounding getSampleSizeRounding(int width, int height, int targetWidth, int targetHeight) {
+            return SampleSizeRounding.QUALITY;
+        }
+    };
+
     /**
      * 智能省流
      */
@@ -139,66 +162,19 @@ public class ImageUtil {
         return bitmap;
     }
 
-    public static boolean copyFile(FileInputStream src, FileOutputStream dest) {
-        boolean result = false;
-        if ((src == null) || (dest == null)) {
-            return result;
+    private static void copyImage(File file, OutputStream destination) throws IOException {
+        if (destination == null) throw new IOException("Could not open destination");
+        try (OutputStream output = destination; FileInputStream input = new FileInputStream(file)) {
+            long expected = input.getChannel().size();
+            byte[] buffer = new byte[16384];
+            long written = 0;
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+                written += count;
+            }
+            if (written == 0 || written != expected) throw new IOException("Incomplete image");
         }
-
-        FileChannel srcChannel = null;
-        FileChannel dstChannel = null;
-
-        try {
-            srcChannel = src.getChannel();
-            dstChannel = dest.getChannel();
-            srcChannel.transferTo(0, srcChannel.size(), dstChannel);
-            result = true;
-        } catch (IOException e) {
-            e.printStackTrace();
-            return result;
-        }
-        try {
-            srcChannel.close();
-            dstChannel.close();
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
-        return result;
-    }
-
-    public static boolean copyFile(File src, File dest) {
-        boolean result = false;
-        if ((src == null) || (dest == null)) {
-            return result;
-        }
-        if (dest.exists()) {
-            dest.delete();
-        }
-        try {
-            dest.createNewFile();
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
-
-        FileChannel srcChannel = null;
-        FileChannel dstChannel = null;
-
-        try {
-            srcChannel = new FileInputStream(src).getChannel();
-            dstChannel = new FileOutputStream(dest).getChannel();
-            srcChannel.transferTo(0, srcChannel.size(), dstChannel);
-            result = true;
-        } catch (IOException e) {
-            e.printStackTrace();
-            return result;
-        }
-        try {
-            srcChannel.close();
-            dstChannel.close();
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
-        return result;
     }
 
     private static void changeBrightness(ImageView imageView, int brightness) {
@@ -229,8 +205,8 @@ public class ImageUtil {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             return;
         }
-        new DownloadAsyncTask(context, url, file -> {
-            String fileName = URLUtil.guessFileName(url, null, MimeType.JPEG.toString());
+        new DownloadAsyncTask(context, url, (file, mime) -> {
+            String fileName = URLUtil.guessFileName(url, null, mime);
             String relativePath = Environment.DIRECTORY_PICTURES + File.separator + "Tieba Lite";
             if (forShare) {
                 relativePath += File.separator + "shareTemp";
@@ -238,40 +214,44 @@ public class ImageUtil {
             ContentValues values = new ContentValues();
             values.put(MediaStore.Images.Media.RELATIVE_PATH, relativePath);
             values.put(MediaStore.Images.Media.DISPLAY_NAME, fileName);
-            values.put(MediaStore.Images.Media.MIME_TYPE, MimeType.JPEG.toString());
+            values.put(MediaStore.Images.Media.MIME_TYPE, mime);
+            values.put(MediaStore.Images.Media.IS_PENDING, 1);
             values.put(MediaStore.Images.Media.DESCRIPTION, fileName);
             Uri uri = null;
             ContentResolver cr = context.getContentResolver();
             try {
                 uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
                 if (uri == null) {
-                    return;
+                    throw new IOException("Could not create media entry");
                 }
-                ParcelFileDescriptor descriptor = cr.openFileDescriptor(uri, "w");
-                FileOutputStream outputStream = new FileOutputStream(descriptor.getFileDescriptor());
-                FileInputStream inputStream = new FileInputStream(file);
-                copyFile(inputStream, outputStream);
+                copyImage(file, cr.openOutputStream(uri));
+                values.clear();
+                values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                if (cr.update(uri, values, null, null) != 1) throw new IOException("Could not publish media entry");
             } catch (Exception e) {
                 e.printStackTrace();
                 if (uri != null) {
                     cr.delete(uri, null, null);
                 }
-                return;
+                throw new IOException("Could not save image", e);
             }
-            if (!forShare)
-                Toast.makeText(context, context.getString(R.string.toast_photo_saved, relativePath), Toast.LENGTH_SHORT).show();
-            else if (taskCallback != null)
-                taskCallback.onGetUri(uri);
+            notifySaved(context, uri, relativePath, forShare, taskCallback);
         }).execute();
     }
 
-    private static void downloadAboveQ(Context context, String url) {
-        downloadAboveQ(context, url, false, null);
+    private static void notifySaved(Context context, Uri uri, String path, boolean forShare, ShareTaskCallback callback) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (!forShare) {
+                Toast.makeText(context, context.getString(R.string.toast_photo_saved, path), Toast.LENGTH_SHORT).show();
+            } else if (callback != null) {
+                callback.onGetUri(uri);
+            }
+        });
     }
 
     @SuppressLint("StaticFieldLeak")
     private static void downloadBelowQ(Context context, String url, boolean forShare, @Nullable ShareTaskCallback taskCallback) {
-        new DownloadAsyncTask(context, url, file -> {
+        new DownloadAsyncTask(context, url, (file, mime) -> {
             File pictureFolder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).getAbsoluteFile();
             File appDir;
             if (forShare) {
@@ -290,25 +270,28 @@ public class ImageUtil {
                         }
                     }
                 }
-                String fileName = URLUtil.guessFileName(url, null, MimeType.JPEG.toString());
-                File destFile = new File(appDir, fileName);
-                if (destFile.exists()) {
-                    return;
+                String fileName = URLUtil.guessFileName(url, null, mime);
+                File destFile = new File(appDir, forShare ? System.nanoTime() + "-" + fileName : fileName);
+                if (!destFile.createNewFile()) {
+                    destFile = new File(appDir, System.nanoTime() + "-" + fileName);
+                    if (!destFile.createNewFile()) throw new IOException("Could not create image");
                 }
-                copyFile(file, destFile);
+                try {
+                    copyImage(file, new FileOutputStream(destFile));
+                } catch (IOException e) {
+                    destFile.delete();
+                    throw e;
+                }
                 if (!forShare) {
                     context.sendBroadcast(new Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, Uri.fromFile(new File(destFile.getPath()))));
-                    Toast.makeText(context, context.getString(R.string.toast_photo_saved, destFile.getPath()), Toast.LENGTH_SHORT).show();
-                } else if (taskCallback != null) {
-                    taskCallback.onGetUri(FileProvider.getUriForFile(context, context.getPackageName() + ".share.FileProvider", destFile));
                 }
+                Uri uri = forShare ? FileProvider.getUriForFile(context, context.getPackageName() + ".share.FileProvider", destFile)
+                        : Uri.fromFile(destFile);
+                notifySaved(context, uri, destFile.getPath(), forShare, taskCallback);
+            } else {
+                throw new IOException("Could not open picture folder");
             }
         }).execute();
-    }
-
-    @SuppressLint("StaticFieldLeak")
-    private static void downloadBelowQ(Context context, String url) {
-        downloadBelowQ(context, url, false, null);
     }
 
     public static String getPicId(String picUrl) {
@@ -334,7 +317,7 @@ public class ImageUtil {
             popupMenu.setOnMenuItemClickListener(item -> {
                 switch (item.getItemId()) {
                     case R.id.menu_save_image:
-                        download(view.getContext(), photoViewBeans.get(position).getOriginUrl(), false);
+                        download(view.getContext(), photoViewBeans.get(position).getOriginUrl(), photoViewBeans.get(position).isGif());
                         return true;
                 }
                 return false;
@@ -362,7 +345,7 @@ public class ImageUtil {
             popupMenu.setOnMenuItemClickListener(item -> {
                 switch (item.getItemId()) {
                     case R.id.menu_save_image:
-                        download(view.getContext(), photoViewBeans.get(position).getOriginUrl(), false);
+                        download(view.getContext(), photoViewBeans.get(position).getOriginUrl(), photoViewBeans.get(position).isGif());
                         return true;
                 }
                 return false;
@@ -432,6 +415,7 @@ public class ImageUtil {
         switch (type) {
             case LOAD_TYPE_SMALL_PIC:
                 requestBuilder.apply(RequestOptions.bitmapTransform(new RadiusTransformation(imageView.getContext(), radius))
+                        .downsample(PREVIEW_SCALE)
                         .placeholder(getPlaceHolder(imageView.getContext(), radius))
                         .skipMemoryCache(true));
                 break;
@@ -540,10 +524,11 @@ public class ImageUtil {
     public @interface ImageLoadSettings {
     }
 
-    public static class DownloadAsyncTask extends AsyncTask<Void, Integer, File> {
-        private WeakReference<Context> contextWeakReference;
-        private TaskCallback callback;
-        private String url;
+    private static class DownloadAsyncTask extends AsyncTask<Void, Integer, File> implements RequestListener<File> {
+        private final WeakReference<Context> contextWeakReference;
+        private final TaskCallback callback;
+        private final String url;
+        private volatile boolean fromCache;
 
         public DownloadAsyncTask(Context context, String url, TaskCallback callback) {
             this.contextWeakReference = new WeakReference<>(context);
@@ -551,42 +536,69 @@ public class ImageUtil {
             this.callback = callback;
         }
 
-        public TaskCallback getCallback() {
-            return callback;
+        @Override
+        public boolean onResourceReady(File file, Object model, Target<File> target, DataSource source, boolean first) {
+            fromCache = source == DataSource.DATA_DISK_CACHE;
+            return false;
         }
 
-        public String getUrl() {
-            return url;
+        @Override
+        public boolean onLoadFailed(GlideException e, Object model, Target<File> target, boolean first) {
+            return false;
         }
 
         private Context getContext() {
             return contextWeakReference.get();
         }
 
+        private File fetch(boolean refresh) throws Exception {
+            RequestBuilder<File> request = Glide.with(getContext()).downloadOnly().load(url).listener(this);
+            if (refresh) request.signature(new ObjectKey(System.nanoTime()));
+            FutureTarget<File> future = request.submit(Target.SIZE_ORIGINAL, Target.SIZE_ORIGINAL);
+            try {
+                return future.get(30, TimeUnit.SECONDS);
+            } finally {
+                if (!future.isDone()) future.cancel(true);
+            }
+        }
+
+        private String detectMime(File file) {
+            BitmapFactory.Options info = new BitmapFactory.Options();
+            info.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file.getPath(), info);
+            return info.outWidth > 0 && info.outHeight > 0 && info.outMimeType != null &&
+                    info.outMimeType.startsWith("image/") ? info.outMimeType : null;
+        }
+
         @Override
         protected File doInBackground(Void... voids) {
-            File file = null;
             try {
-                FutureTarget<File> future = Glide.with(getContext())
-                        .asFile()
-                        .load(getUrl())
-                        .submit(Target.SIZE_ORIGINAL, Target.SIZE_ORIGINAL);
-                file = future.get();
+                File file = fetch(false);
+                String mime = detectMime(file);
+                // A 200 HTML error page can be cached by Glide's downloadOnly().
+                if (mime == null && fromCache && URLUtil.isNetworkUrl(url)) {
+                    file = fetch(true);
+                    mime = detectMime(file);
+                }
+                if (mime == null) return null;
+                callback.onDownloaded(file, mime);
                 return file;
             } catch (Exception e) {
                 e.printStackTrace();
+                return null;
             }
-            return file;
         }
 
         @Override
         protected void onPostExecute(File file) {
             super.onPostExecute(file);
-            getCallback().onPostExecute(file);
+            if (file == null && getContext() != null) {
+                Toast.makeText(getContext(), R.string.toast_load_failed, Toast.LENGTH_SHORT).show();
+            }
         }
 
         public interface TaskCallback {
-            void onPostExecute(File file);
+            void onDownloaded(File file, String mime) throws IOException;
         }
     }
 }

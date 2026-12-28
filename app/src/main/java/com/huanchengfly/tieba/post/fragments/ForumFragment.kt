@@ -2,15 +2,11 @@ package com.huanchengfly.tieba.post.fragments
 
 import android.os.Bundle
 import android.view.View
-import android.widget.Toast
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import androidx.recyclerview.widget.RecyclerView.OnChildAttachStateChangeListener
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import butterknife.BindView
-import cn.jzvd.Jzvd
 import com.billy.android.preloader.PreLoader
-import com.billy.android.preloader.interfaces.DataListener
 import com.bumptech.glide.Glide
 import com.huanchengfly.tieba.post.api.ForumSortType
 import com.huanchengfly.tieba.post.api.ForumSortType.Companion.valueOf
@@ -24,15 +20,15 @@ import com.huanchengfly.tieba.post.components.dividers.ForumDivider
 import com.huanchengfly.tieba.post.interfaces.OnSwitchListener
 import com.huanchengfly.tieba.post.interfaces.Refreshable
 import com.huanchengfly.tieba.post.interfaces.ScrollTopable
+import com.huanchengfly.tieba.post.reading.*
 import com.huanchengfly.tieba.post.utils.Util
-import com.huanchengfly.tieba.post.widgets.VideoPlayerStandard
-import retrofit2.Call
-import retrofit2.Callback
-import retrofit2.Response
 
 class ForumFragment : BaseFragment(), Refreshable, OnSwitchListener, ScrollTopable {
-    private var page = 1
-    private var pageSize = DEFAULT_PAGE_SIZE
+    private val pager = ReadingPager()
+    private val position = ReadingPosition()
+    private var restored: PageTarget? = null
+    private lateinit var status: ReadingStatus
+    private var viewReady = false
     private var sortType: ForumSortType = ForumSortType.REPLY_TIME
     private var preload = false
     private var preloadId = 0
@@ -47,68 +43,79 @@ class ForumFragment : BaseFragment(), Refreshable, OnSwitchListener, ScrollTopab
     @BindView(R.id.refresh)
     lateinit var mRefreshLayout: SwipeRefreshLayout
 
-    override fun onFragmentFirstVisible() {
-        if (preload) {
-            PreLoader.listenData<ForumPageBean>(preloadId, DataHolder())
-        } else if (mDataBean == null) {
-            refresh()
-        }
-    }
+    override fun onFragmentFirstVisible() = ensureLoaded()
 
     override fun onFragmentVisibleChange(isVisible: Boolean) {
-        if (isVisible && mDataBean == null) {
-            refresh()
-        }
+        if (isVisible) ensureLoaded()
+    }
+
+    private fun ensureLoaded() {
+        if (!viewReady || pager.loading || pager.retry != null || mDataBean != null) return
+        val target = restored ?: PageTarget(1)
+        restored = null
+        val initial = if (preload) preloadId else null
+        preload = false
+        request(target, initial)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(PARAM_FORUM_NAME, forumName)
         outState.putBoolean(PARAM_IS_GOOD, isGood)
         outState.putInt(PARAM_SORT_TYPE, sortType.value)
+        outState.putString(PARAM_CLASSIFY, classifyId)
+        if (viewReady) position.save(outState, mRecyclerView, mAdapter.allData.map { it.tid }, mAdapter.readingHeaders)
         super.onSaveInstanceState(outState)
     }
 
-    override fun onActivityCreated(savedInstanceState: Bundle?) {
-        if (savedInstanceState != null) {
-            forumName = savedInstanceState.getString(PARAM_FORUM_NAME)
-            isGood = savedInstanceState.getBoolean(PARAM_IS_GOOD)
-            sortType = valueOf(savedInstanceState.getInt(PARAM_SORT_TYPE))
-            preload = false
-        }
-        super.onActivityCreated(savedInstanceState)
+    fun setSortType(sortType: ForumSortType) {
+        if (this.sortType == sortType) return
+        this.sortType = sortType
+        arguments?.putInt(PARAM_SORT_TYPE, sortType.value)
+        clearFilter()
     }
 
-    fun setSortType(sortType: ForumSortType) {
-        this.sortType = sortType
+    private fun clearFilter() {
+        pager.clear()
+        if (preload) PreLoader.destroy(preloadId)
+        preload = false
+        restored = null
         mDataBean = null
+        if (viewReady) {
+            mRefreshLayout.isRefreshing = false
+            mAdapter.setNewData(emptyList())
+        }
+    }
+
+    override fun onDestroyView() {
+        viewReady = false
+        pager.clear()
+        mDataBean = null
+        mRecyclerView.adapter = null
+        super.onDestroyView()
     }
 
     override fun onDestroy() {
+        if (preload) PreLoader.destroy(preloadId)
         super.onDestroy()
-        if (preload) {
-            PreLoader.destroy(preloadId)
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val bundle = arguments
-        if (savedInstanceState == null && bundle != null) {
-            forumName = bundle.getString(PARAM_FORUM_NAME)
-            isGood = bundle.getBoolean(PARAM_IS_GOOD, false)
-            sortType = valueOf(bundle.getInt(PARAM_SORT_TYPE))
-            preload = bundle.getBoolean(PARAM_PRELOAD)
-            preloadId = bundle.getInt(PARAM_PRELOAD_ID)
-        }
-        if (isGood) {
-            classifyId = DEFAULT_CLASSIFY_ID
-        }
+        val bundle = savedInstanceState ?: arguments
+        forumName = bundle?.getString(PARAM_FORUM_NAME)
+        isGood = bundle?.getBoolean(PARAM_IS_GOOD, false) ?: false
+        sortType = valueOf(bundle?.getInt(PARAM_SORT_TYPE) ?: 0)
+        preload = savedInstanceState == null && bundle?.getBoolean(PARAM_PRELOAD) == true
+        preloadId = bundle?.getInt(PARAM_PRELOAD_ID) ?: 0
+        classifyId = if (isGood) bundle?.getString(PARAM_CLASSIFY) ?: DEFAULT_CLASSIFY_ID else ""
+        restored = savedInstanceState?.readingTarget()
         mAdapter = ForumAdapter(attachContext, isGood).apply {
             setHasStableIds(true)
             setLoadingView(R.layout.layout_footer_loading)
             setLoadEndView(R.layout.layout_footer_loadend)
             setLoadFailedView(R.layout.layout_footer_load_failed)
-            setOnLoadMoreListener { isReload: Boolean -> loadMore(isReload) }
+            openAutoLoadMore()
+            setOnLoadMoreListener { retry -> loadMore(retry) }
             if (isGood) setOnSwitchListener(this@ForumFragment)
         }
     }
@@ -118,11 +125,11 @@ class ForumFragment : BaseFragment(), Refreshable, OnSwitchListener, ScrollTopab
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
         mRefreshLayout.apply {
             setOnRefreshListener { refresh() }
         }
         mRecyclerView.apply {
+            isSaveEnabled = false
             layoutManager = MyLinearLayoutManager(attachContext)
             addItemDecoration(ForumDivider(attachContext, LinearLayoutManager.VERTICAL))
             adapter = mAdapter
@@ -143,79 +150,61 @@ class ForumFragment : BaseFragment(), Refreshable, OnSwitchListener, ScrollTopab
                     }
                 })
             }
-            addOnChildAttachStateChangeListener(object : OnChildAttachStateChangeListener {
-                override fun onChildViewAttachedToWindow(view: View) {}
-                override fun onChildViewDetachedFromWindow(view: View) {
-                    val videoPlayerStandard: VideoPlayerStandard? = view.findViewById(R.id.forum_item_content_video)
-                    if (videoPlayerStandard != null && Jzvd.CURRENT_JZVD != null &&
-                            videoPlayerStandard.jzDataSource.containsTheUrl(Jzvd.CURRENT_JZVD.jzDataSource.currentUrl)) {
-                        if (Jzvd.CURRENT_JZVD != null && Jzvd.CURRENT_JZVD.screen != Jzvd.SCREEN_FULLSCREEN) {
-                            Jzvd.releaseAllVideos()
-                        }
-                    }
-                }
-            })
         }
+        status = ReadingStatus(mRecyclerView, mAdapter)
+        viewReady = true
+        super.onViewCreated(view, savedInstanceState)
+        if (userVisibleHint) ensureLoaded()
     }
 
-    private fun loadMore(isReload: Boolean) {
-        if (!isReload) {
-            page += 1
-        }
-        TiebaApi.getInstance().forumPage(forumName!!, page, sortType, classifyId).enqueue(object : Callback<ForumPageBean> {
-            override fun onFailure(call: Call<ForumPageBean>, t: Throwable) {
-                mAdapter.loadFailed()
-            }
-
-            override fun onResponse(call: Call<ForumPageBean>, response: Response<ForumPageBean>) {
-                val forumPageBean = response.body()!!
-                mDataBean = forumPageBean
-                pageSize = forumPageBean.page?.pageSize?.toInt()!!
-                mAdapter.addData(forumPageBean)
-                if (mDataBean!!.page?.hasMore == "0") {
-                    mAdapter.loadEnd()
-                }
-            }
-        })
+    private fun loadMore(retry: Boolean) {
+        if (pager.loading) return
+        val target = if (retry) pager.retry else pager.next()
+        if (target == null) return
+        if (retry && target.append) mAdapter.setLoadingView(R.layout.layout_footer_loading)
+        request(target)
     }
 
     fun refresh() {
-        mRecyclerView.scrollToPosition(0)
-        mAdapter.reset()
-        mRefreshLayout.isRefreshing = true
-        page = 1
-        TiebaApi.getInstance().forumPage(forumName!!, page, sortType, classifyId).enqueue(object : Callback<ForumPageBean> {
-            override fun onFailure(call: Call<ForumPageBean>, t: Throwable) {
-                var errorCode = -1
-                if (t is TiebaException) {
-                    errorCode = t.code
-                }
-                if (attachContext is OnRefreshedListener) {
-                    (attachContext as OnRefreshedListener).onFailure(errorCode, t.message)
-                }
-                mRefreshLayout.isRefreshing = false
-                mAdapter.loadFailed()
-                if (errorCode == -1) {
-                    Util.showNetworkErrorSnackbar(mRecyclerView) { refresh() }
-                    return
-                }
-                Toast.makeText(attachContext, attachContext.getString(R.string.toast_error, errorCode, t.message), Toast.LENGTH_SHORT).show()
-            }
+        if (viewReady) request(PageTarget(1))
+    }
 
-            override fun onResponse(call: Call<ForumPageBean>, response: Response<ForumPageBean>) {
-                val forumPageBean = response.body()!!
-                mAdapter.reset()
-                mAdapter.setData(forumPageBean)
-                if (attachContext is OnRefreshedListener) {
-                    (attachContext as OnRefreshedListener).onSuccess(forumPageBean)
+    private fun request(target: PageTarget, initial: Int? = null) {
+        val name = forumName ?: return
+        if (!target.append) mRefreshLayout.isRefreshing = true
+        val category = classifyId.takeIf { isGood }
+        val call = TiebaApi.getInstance().forumPage(name, target.number, sortType, category)
+        pager.load(target, call, initial, inspect = { it.window(name, target, category) }, success = { bean, page ->
+            mRefreshLayout.isRefreshing = false
+            position.record(target, page.number, mAdapter.dataCount)
+            if (target.append) {
+                mAdapter.addData(bean)
+            } else {
+                mDataBean = bean
+                bean.forum?.let { forum ->
+                    forum.goodClassify = forum.goodClassify.orEmpty().filterNotNull().filter { !it.classId.isNullOrBlank() }
                 }
-                mRefreshLayout.isRefreshing = false
-                mDataBean = forumPageBean
-                pageSize = forumPageBean.page?.pageSize?.toInt()!!
-                if (mDataBean!!.page?.hasMore == "0") {
-                    mAdapter.loadEnd()
+                mAdapter.reset()
+                mAdapter.setData(bean)
+                mAdapter.selectCategory(classifyId)
+                (mRecyclerView.layoutManager as LinearLayoutManager).restore(target,
+                        mAdapter.allData.map { it.tid }, mAdapter.readingHeaders)
+                (attachContext as? OnRefreshedListener)?.onSuccess(bean)
+            }
+            if (!page.more) mAdapter.loadEnd()
+            if (mAdapter.dataCount == 0) {
+                when {
+                    page.more -> status.show(getString(R.string.reading_more)) { loadMore(false) }
+                    isGood && classifyId != DEFAULT_CLASSIFY_ID ->
+                        status.show(getString(R.string.reading_empty_category)) { switchCategory(DEFAULT_CLASSIFY_ID) }
+                    else -> status.show(getString(R.string.tip_empty))
                 }
             }
+        }, failure = { error ->
+            mRefreshLayout.isRefreshing = false
+            if (!target.append) (attachContext as? OnRefreshedListener)?.onFailure(
+                    (error as? TiebaException)?.code ?: -1, error?.message)
+            status.failed(error, R.string.toast_cannot_view) { loadMore(true) }
         })
     }
 
@@ -224,38 +213,26 @@ class ForumFragment : BaseFragment(), Refreshable, OnSwitchListener, ScrollTopab
     }
 
     override fun onSwitch(which: Int) {
-        if (isGood && mDataBean != null) {
-            classifyId = mDataBean!!.forum?.goodClassify?.get(which)?.classId!!
-            refresh()
-        }
+        if (!isGood) return
+        val id = mDataBean?.forum?.goodClassify?.getOrNull(which)?.classId ?: return
+        switchCategory(id)
+    }
+
+    private fun switchCategory(id: String) {
+        if (classifyId == id) return
+        classifyId = id
+        clearFilter()
+        mAdapter.selectCategory(id)
+        refresh()
     }
 
     override fun scrollToTop() {
-        mRecyclerView.layoutManager!!.scrollToPosition(0)
+        if (viewReady) mRecyclerView.layoutManager?.scrollToPosition(0)
     }
 
     interface OnRefreshedListener {
         fun onSuccess(forumPageBean: ForumPageBean)
         fun onFailure(errorCode: Int, errorMsg: String?)
-    }
-
-    internal inner class DataHolder : DataListener<ForumPageBean?> {
-        override fun onDataArrived(forumPageBean: ForumPageBean?) {
-            if (forumPageBean == null) {
-                refresh()
-                return
-            }
-            if (attachContext is OnRefreshedListener) {
-                (attachContext as OnRefreshedListener).onSuccess(forumPageBean)
-            }
-            mRefreshLayout.isRefreshing = false
-            mDataBean = forumPageBean
-            pageSize = forumPageBean.page?.pageSize?.toInt()!!
-            mAdapter.setData(forumPageBean)
-            if ("1" != mDataBean!!.page?.hasMore) {
-                mAdapter.loadEnd()
-            }
-        }
     }
 
     companion object {
@@ -265,7 +242,7 @@ class ForumFragment : BaseFragment(), Refreshable, OnSwitchListener, ScrollTopab
         const val PARAM_PRELOAD = "preload"
         const val PARAM_PRELOAD_ID = "preload_id"
         const val DEFAULT_CLASSIFY_ID = "0"
-        private const val DEFAULT_PAGE_SIZE = 30
+        private const val PARAM_CLASSIFY = "classify"
         fun newInstance(forumName: String?, isGood: Boolean, sortType: ForumSortType): ForumFragment {
             val args = Bundle()
             args.putString(PARAM_FORUM_NAME, forumName)

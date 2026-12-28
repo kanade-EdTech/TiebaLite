@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/library_history"
+        android:icon="@drawable/ic_round_watch_later_blue"
+        android:title="@string/title_library_history" />
+    <item
+        android:id="@+id/library_collect"
+        android:icon="@drawable/ic_round_star_yellow"
+        android:title="@string/title_my_collect" />
+    <item
+        android:id="@+id/library_threads"
+        android:icon="@drawable/ic_round_create"
+        android:title="@string/title_library_threads" />
+    <item
+        android:id="@+id/library_replies"
+        android:icon="@drawable/ic_round_mode_comment"
+        android:title="@string/title_library_replies" />
+</menu>

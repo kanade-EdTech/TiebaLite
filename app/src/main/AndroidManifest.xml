@@ -121,19 +121,11 @@
             android:configChanges="screenSize|screenLayout|orientation|smallestScreenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
 
-        <service
-            android:name=".services.OKSignService"
-            android:exported="false" />
-
         <activity
             android:name=".activities.HistoryActivity"
             android:configChanges="screenSize|screenLayout|orientation|smallestScreenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".activities.OKSignActivity">
-            <intent-filter>
-                <action android:name="com.huanchengfly.tieba.post.action.OKSIGN" />
-            </intent-filter>
-        </activity>
+        <activity android:name=".activities.OKSignActivity" android:exported="false" />
         <activity
             android:name=".activities.AboutActivity"
             android:configChanges="screenSize|screenLayout|orientation|smallestScreenSize|keyboardHidden"
@@ -242,7 +234,7 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.AppCompat.Light.NoActionBar" />
 
-        <receiver android:name=".receivers.AutoSignAlarm" />
+        <receiver android:name=".receivers.AutoSignAlarm" android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

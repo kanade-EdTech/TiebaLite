@@ -40,15 +40,6 @@ public class HistoryHelper {
     }
 
     private void add(String data, String extras, String title, int type) {
-        History historyBean = LitePal.where("data = ?", data).findFirst(History.class);
-        if (historyBean != null) {
-            historyBean.setTimestamp(System.currentTimeMillis())
-                    .setTitle(title)
-                    .setExtras(extras)
-                    .setCount(historyBean.getCount() + 1)
-                    .update(historyBean.getId());
-            return;
-        }
         add(new History()
                 .setData(data)
                 .setExtras(extras)
@@ -57,7 +48,9 @@ public class HistoryHelper {
     }
 
     private boolean update(History history) {
-        History historyBean = LitePal.where("data = ?", history.getData()).findFirst(History.class);
+        // A numeric forum name and a thread ID may have the same text.
+        History historyBean = LitePal.where("data = ? AND type = ?", history.getData(),
+                String.valueOf(history.getType())).findFirst(History.class);
         if (historyBean != null) {
             historyBean.setTimestamp(System.currentTimeMillis())
                     .setTitle(history.getTitle())

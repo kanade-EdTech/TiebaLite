@@ -11,16 +11,16 @@ class ForumLoader constructor(
         private val sortType: ForumSortType = ForumSortType.REPLY_TIME
 ) : DataLoader<ForumPageBean> {
     override fun loadData(): ForumPageBean? {
-        val call = TiebaApi.getInstance().forumPage(forumName = forumName,
-                page = page,
-                sortType = sortType)
         try {
+            val call = TiebaApi.getInstance().forumPage(forumName = forumName,
+                    page = page,
+                    sortType = sortType)
             val response = call.execute()
             if (response.isSuccessful) {
                 return response.body()
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (_: Exception) {
+            // The screen retries a failed preload through its normal request path.
         }
         return null
     }

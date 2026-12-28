@@ -10,6 +10,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class ForumBeanCaster extends ICaster<ForumBean, ForumPageBean> {
+    // The information tab does not require any threads, media or pagination metadata.
+    public ForumPageBean castInfo(ForumBean response) {
+        if (response == null || response.getErrorCode() != 0 || response.getData() == null) return null;
+        ForumBean.FrsDataBean data = response.getData().getFrsData();
+        if (data == null || data.getForum() == null || data.getForum().getName() == null) return null;
+        ForumPageBean info = new ForumPageBean();
+        info.setForum(new FrsForumBeanImpl().cast(data.getForum()));
+        info.setAnti(data.getAnti());
+        return info;
+    }
+
     @Override
     public ForumPageBean cast(ForumBean forumBean) {
         ForumPageBean forumPageBean = new ForumPageBean();
@@ -50,6 +61,10 @@ public class ForumBeanCaster extends ICaster<ForumBean, ForumPageBean> {
             if (frsThreadBean.getAgree() != null) {
                 agreeNum = frsThreadBean.getAgree().getAgreeNum();
             }
+            ForumPageBean.VideoInfoBean video = frsThreadBean.getVideoInfo();
+            if (video != null && video.getOriginVideoUrl() != null) {
+                video.setVideoUrl(video.getOriginVideoUrl());
+            }
             threadBean.setAbstractString(frsThreadBean.getAbstracts())
                     .setAbstractBeans(abstractBeans)
                     .setAgreeNum(String.valueOf(agreeNum))
@@ -63,7 +78,7 @@ public class ForumBeanCaster extends ICaster<ForumBean, ForumPageBean> {
                     .setReplyNum(frsThreadBean.getReplyNum())
                     .setTid(frsThreadBean.getTid())
                     .setTitle(frsThreadBean.getTitle())
-                    .setVideoInfo(frsThreadBean.getVideoInfo() != null ? frsThreadBean.getVideoInfo().setVideoUrl(frsThreadBean.getVideoInfo().getOriginVideoUrl()) : null)
+                    .setVideoInfo(video)
                     .setMedia(mediaInfoBeans)
                     .setViewNum(frsThreadBean.getViewNum());
             return threadBean;
@@ -107,9 +122,11 @@ public class ForumBeanCaster extends ICaster<ForumBean, ForumPageBean> {
             forumBean.setMemberNum(frsForumBean.getMemberNum());
             forumBean.setPostNum(frsForumBean.getPostNum());
             forumBean.setManagers(frsForumBean.getManagers());
-            forumBean.setZyqTitle(frsForumBean.getAttrs().getZyqTitle());
-            forumBean.setZyqDefine(frsForumBean.getAttrs().getZyqDefine());
-            forumBean.setZyqFriend(frsForumBean.getAttrs().getZyqFriend());
+            if (frsForumBean.getAttrs() != null) {
+                forumBean.setZyqTitle(frsForumBean.getAttrs().getZyqTitle());
+                forumBean.setZyqDefine(frsForumBean.getAttrs().getZyqDefine());
+                forumBean.setZyqFriend(frsForumBean.getAttrs().getZyqFriend());
+            }
             return forumBean;
         }
     }

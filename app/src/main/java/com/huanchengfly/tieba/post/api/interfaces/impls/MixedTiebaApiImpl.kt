@@ -229,4 +229,6 @@ object MixedTiebaApiImpl : ITiebaApi {
             forumName: String, page: Int, goodClassifyId: String?, sortType: ForumSortType, pageSize: Int
     ): Call<ForumBean> =
             RetrofitTiebaApi.WEB_TIEBA_API.frs(forumName, (page - 1) * pageSize, sortType.value, goodClassifyId)
+
+    override fun forumTeam(forumId: String) = RetrofitTiebaApi.forumTeam(forumId)
 }

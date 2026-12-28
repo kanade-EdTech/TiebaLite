@@ -10,11 +10,8 @@ import java.lang.reflect.Type;
 public class ErrorMsgAdapter implements JsonDeserializer<String> {
     @Override
     public String deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
-        if (json.isJsonPrimitive()) {
-            return json.getAsString();
-        } else if (json.isJsonObject()) {
-            return json.getAsJsonObject().get("errmsg").getAsString();
-        }
-        return null;
+        // The optional field can be a string, an empty object or {"errmsg": "..."}.
+        JsonElement message = json.isJsonObject() ? json.getAsJsonObject().get("errmsg") : json;
+        return message != null && message.isJsonPrimitive() ? message.getAsString() : null;
     }
 }

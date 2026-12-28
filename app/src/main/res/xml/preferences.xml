@@ -136,12 +136,6 @@
             android:title="@string/settings_forum_single" />
 
         <SwitchPreference
-            android:icon="@drawable/ic_round_explore"
-            android:defaultValue="false"
-            android:key="hideExplore"
-            android:title="@string/title_hide_explore" />
-
-        <SwitchPreference
             android:icon="@drawable/ic_round_outlet"
             android:defaultValue="false"
             android:key="level_icon_old_style"

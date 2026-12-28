@@ -10,6 +10,7 @@ import com.huanchengfly.tieba.post.R;
 import com.huanchengfly.tieba.post.api.models.ThreadStoreBean;
 import com.huanchengfly.tieba.post.components.spans.RoundBackgroundColorSpan;
 import com.huanchengfly.tieba.post.interfaces.OnDeleteListener;
+import com.huanchengfly.tieba.post.reading.ReadingContent;
 import com.huanchengfly.tieba.post.ui.theme.utils.ThemeUtils;
 import com.huanchengfly.tieba.post.utils.DisplayUtil;
 import com.huanchengfly.tieba.post.utils.ImageUtil;
@@ -34,28 +35,34 @@ public class ThreadStoreAdapter extends CommonBaseAdapter<ThreadStoreBean.Thread
     @Override
     protected void convert(ViewHolder viewHolder, ThreadStoreBean.ThreadStoreInfo threadStoreInfo, int position) {
         TextView textView = viewHolder.getView(R.id.collect_item_title);
+        ThreadStoreBean.AuthorInfo author = threadStoreInfo.getAuthor();
+        String name = author == null ? null : author.getNameShow();
+        if (TextUtils.isEmpty(name) && author != null) name = author.getName();
         if ("1".equals(threadStoreInfo.isDeleted())) {
             textView.setTextColor(ThemeUtils.getColorByAttr(mContext, R.attr.color_text_disabled));
             viewHolder.setText(R.id.collect_item_header_title, R.string.tip_store_deleted);
         } else {
             textView.setTextColor(ThemeUtil.getTextColor(mContext));
-            viewHolder.setText(R.id.collect_item_header_title, threadStoreInfo.getAuthor().getNameShow() + "的贴子");
+            viewHolder.setText(R.id.collect_item_header_title, TextUtils.isEmpty(name)
+                    ? mContext.getString(R.string.title_collect)
+                    : mContext.getString(R.string.store_author, name));
         }
         ImageUtil.load(
                 viewHolder.getView(R.id.collect_item_avatar),
                 ImageUtil.LOAD_TYPE_AVATAR,
-                StringUtil.getAvatarUrl(threadStoreInfo.getAuthor().getUserPortrait())
+                StringUtil.getAvatarUrl(author == null ? null : author.getUserPortrait())
         );
         SpannableStringBuilder builder = new SpannableStringBuilder();
-        if (!TextUtils.equals(threadStoreInfo.getCount(), "0") &&
-                !TextUtils.equals(threadStoreInfo.getPostNo(), "0")) {
+        if (ReadingContent.number(threadStoreInfo.getCount()) > 0 &&
+                ReadingContent.number(threadStoreInfo.getPostNo()) > 0) {
             builder.append(mContext.getString(R.string.tip_thread_store_update, threadStoreInfo.getPostNo()),
                     new RoundBackgroundColorSpan(mContext, alphaColor(ThemeUtils.getColorByAttr(mContext, R.attr.colorAccent), 30),
                             ThemeUtils.getColorByAttr(mContext, R.attr.colorAccent),
                             DisplayUtil.dp2px(mContext, 12)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             builder.append(" ");
         }
-        builder.append(threadStoreInfo.getTitle());
+        builder.append(TextUtils.isEmpty(threadStoreInfo.getTitle())
+                ? mContext.getString(R.string.store_untitled) : threadStoreInfo.getTitle());
         textView.setText(builder);
     }
 

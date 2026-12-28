@@ -3,8 +3,10 @@ package com.huanchengfly.tieba.post.widgets;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.Color;
+import android.media.MediaPlayer;
 import android.util.AttributeSet;
 import android.view.View;
+import android.webkit.URLUtil;
 import android.widget.ImageButton;
 import android.widget.Toast;
 
@@ -15,9 +17,18 @@ import com.huanchengfly.tieba.post.utils.DialogUtil;
 import com.huanchengfly.tieba.post.utils.FileUtil;
 import com.huanchengfly.tieba.post.utils.ImageUtil;
 
+import cn.jzvd.JZDataSource;
+import cn.jzvd.JZMediaSystem;
 import cn.jzvd.JzvdStd;
 
 public class VideoPlayerStandard extends JzvdStd {
+    private static final long NETWORK_TIMEOUT_MS = 12_000L;
+    private final Runnable networkTimeout = () -> {
+        if (CURRENT_JZVD == this && mediaInterface instanceof NetworkVideoMedia &&
+                (state == STATE_PREPARING || state == STATE_PREPARED || state == STATE_PREPARING_PLAYING)) {
+            onError(MediaPlayer.MEDIA_ERROR_UNKNOWN, MediaPlayer.MEDIA_ERROR_TIMED_OUT);
+        }
+    };
     private ImageButton downloadBtn;
     private CardView background;
 
@@ -27,6 +38,71 @@ public class VideoPlayerStandard extends JzvdStd {
 
     public VideoPlayerStandard(Context context, AttributeSet attrs) {
         super(context, attrs);
+    }
+
+    @Override
+    public void setUp(JZDataSource source, int screen, Class mediaClass) {
+        if (mediaClass == JZMediaSystem.class && URLUtil.isNetworkUrl(String.valueOf(source.getCurrentUrl()))) {
+            mediaClass = NetworkVideoMedia.class;
+        }
+        super.setUp(source, screen, mediaClass);
+    }
+
+    private void startNetworkTimeout() {
+        removeCallbacks(networkTimeout);
+        if (mediaInterface instanceof NetworkVideoMedia) postDelayed(networkTimeout, NETWORK_TIMEOUT_MS);
+    }
+
+    @Override
+    public void onStatePreparing() {
+        super.onStatePreparing();
+        startNetworkTimeout();
+    }
+
+    @Override
+    public void onInfo(int what, int extra) {
+        // Jzvd 7.2.3 stores the previous state globally. Repeated START events lose it.
+        if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
+            if (state == STATE_PLAYING) {
+                onStatePreparingPlaying();
+                startNetworkTimeout();
+            }
+        } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
+            if (state == STATE_PREPARING_PLAYING) onStatePlaying();
+        } else {
+            super.onInfo(what, extra);
+        }
+    }
+
+    @Override
+    public void onStatePlaying() {
+        removeCallbacks(networkTimeout);
+        super.onStatePlaying();
+    }
+
+    @Override
+    public void onStateError() {
+        removeCallbacks(networkTimeout);
+        super.onStateError();
+    }
+
+    @Override
+    public void onStateNormal() {
+        removeCallbacks(networkTimeout);
+        super.onStateNormal();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        // Fullscreen transitions detach and reattach this same view within one UI turn.
+        if (CURRENT_JZVD == this) {
+            post(() -> {
+                if (CURRENT_JZVD == this && !isAttachedToWindow()) {
+                    releaseAllVideos();
+                }
+            });
+        }
+        super.onDetachedFromWindow();
     }
 
     @Override

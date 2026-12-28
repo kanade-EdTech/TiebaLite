@@ -16,7 +16,7 @@ enum class ForumSortType(val value: Int) {
                 REPLY_TIME.value -> REPLY_TIME
                 SEND_TIME.value -> SEND_TIME
                 ONLY_FOLLOWED.value -> ONLY_FOLLOWED
-                else -> throw IllegalArgumentException()
+                else -> REPLY_TIME
             }
         }
     }

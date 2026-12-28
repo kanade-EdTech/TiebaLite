@@ -74,7 +74,7 @@ interface MiniTiebaApi {
     ): Call<AgreeBean>
 
     @Headers("${Header.FORCE_LOGIN}: ${Header.FORCE_LOGIN_TRUE}")
-    @POST("/c/f/forum/forumrecommend")
+    @POST("https://tiebac.baidu.com/c/f/forum/forumrecommend")
     @FormUrlEncoded
     fun forumRecommend(
             @Field("like_forum") like_forum: String = "1",
@@ -82,7 +82,7 @@ interface MiniTiebaApi {
             @Field("topic") topic: String = "0"
     ): Call<ForumRecommend>
 
-    @POST("/c/f/frs/page")
+    @POST("https://tiebac.baidu.com/c/f/frs/page")
     @FormUrlEncoded
     fun forumPage(
             @Field("kw") forumName: String,
@@ -99,7 +99,7 @@ interface MiniTiebaApi {
             @Field("scr_w") scr_w: String = getScreenWidth().toString()
     ): Call<ForumPageBean>
 
-    @POST("/c/f/pb/floor")
+    @POST("https://tiebac.baidu.com/c/f/pb/floor")
     @FormUrlEncoded
     fun floor(
             @Field("kz") threadId: String,
@@ -130,7 +130,7 @@ interface MiniTiebaApi {
             @Field("need_content") need_content: Int = 1
     ): Call<UserPostBean>
 
-    @POST("/c/f/pb/picpage")
+    @POST("https://tiebac.baidu.com/c/f/pb/picpage")
     @FormUrlEncoded
     fun picPage(
             @Field("forum_id") forumId: String,

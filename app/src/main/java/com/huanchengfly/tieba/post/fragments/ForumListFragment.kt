@@ -96,7 +96,7 @@ class ForumListFragment : BaseFragment(), Refreshable {
     }
 
     private fun getSortType(forumName: String): ForumSortType {
-        val defaultSortType = appPreferences.defaultSortType!!.toInt()
+        val defaultSortType = appPreferences.defaultSortType?.toIntOrNull() ?: 0
         return ForumSortType.valueOf(SharedPreferencesUtil.get(attachContext, SharedPreferencesUtil.SP_SETTINGS)
                 .getInt(forumName + "_sort_type", defaultSortType))
     }
@@ -190,14 +190,24 @@ class ForumListFragment : BaseFragment(), Refreshable {
         }
     }
 
+    private var request: Call<ForumRecommend>? = null
+
+    override fun onDestroyView() {
+        request?.cancel()
+        request = null
+        super.onDestroyView()
+    }
+
     fun refresh() {
+        if (view == null) return
         mRefreshView.isRefreshing = true
-        TiebaApi.getInstance()
-                .forumRecommend()
-                .enqueue(object : Callback<ForumRecommend> {
+        request?.cancel()
+        request = TiebaApi.getInstance().forumRecommend()
+        request?.enqueue(object : Callback<ForumRecommend> {
                     override fun onFailure(call: Call<ForumRecommend>, t: Throwable) {
+                        if (call !== request) return
+                        request = null
                         mRefreshView.isRefreshing = false
-                        t.printStackTrace()
                         if (t is TiebaException) {
                             if (t !is TiebaLocalException || t.code != Error.ERROR_NOT_LOGGED_IN) {
                                 Toast.makeText(attachContext, t.message, Toast.LENGTH_SHORT).show()
@@ -208,10 +218,13 @@ class ForumListFragment : BaseFragment(), Refreshable {
                     }
 
                     override fun onResponse(call: Call<ForumRecommend>, response: Response<ForumRecommend>) {
-                        mData = response.body()
-                        if (mData != null) {
-                            likeForumListAdapter!!.setData(mData!!.likeForum)
-                            mRefreshView.isRefreshing = false
+                        if (call !== request) return
+                        request = null
+                        mRefreshView.isRefreshing = false
+                        val data = response.body()
+                        if (response.isSuccessful && data != null) {
+                            mData = data
+                            likeForumListAdapter?.setData(data.likeForum.orEmpty())
                         } else {
                             Toast.makeText(attachContext, R.string.error_unknown, Toast.LENGTH_SHORT).show()
                         }

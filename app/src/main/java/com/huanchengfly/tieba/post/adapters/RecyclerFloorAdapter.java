@@ -8,7 +8,9 @@ import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
 import android.util.DisplayMetrics;
-import android.util.Log;
+import com.huanchengfly.tieba.post.reading.PostPictures;
+import com.huanchengfly.tieba.post.reading.ReadingContent;
+import com.huanchengfly.tieba.post.reading.ReadingIds;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -31,7 +33,6 @@ import com.huanchengfly.tieba.post.components.spans.MyURLSpan;
 import com.huanchengfly.tieba.post.components.spans.MyUserSpan;
 import com.huanchengfly.tieba.post.fragments.ConfirmDialogFragment;
 import com.huanchengfly.tieba.post.fragments.MenuDialogFragment;
-import com.huanchengfly.tieba.post.models.PhotoViewBean;
 import com.huanchengfly.tieba.post.models.ReplyInfoBean;
 import com.huanchengfly.tieba.post.utils.AccountUtil;
 import com.huanchengfly.tieba.post.utils.BilibiliUtil;
@@ -41,6 +42,7 @@ import com.huanchengfly.tieba.post.utils.NavigationHelper;
 import com.huanchengfly.tieba.post.utils.StringUtil;
 import com.huanchengfly.tieba.post.utils.ThemeUtil;
 import com.huanchengfly.tieba.post.utils.Util;
+import com.huanchengfly.tieba.post.widgets.MarkedImageView;
 import com.huanchengfly.tieba.post.widgets.MyLinearLayout;
 import com.huanchengfly.tieba.post.widgets.VoicePlayerView;
 import com.huanchengfly.tieba.post.widgets.theme.TintMySpannableTextView;
@@ -66,11 +68,13 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
     private RequestOptions defaultRequestOptions;
     private Float maxWidth;
     private SubFloorListBean dataBean;
+    private final ReadingIds ids = new ReadingIds();
 
     public RecyclerFloorAdapter(Context context) {
         super(context, null, true);
         setOnItemClickListener((viewHolder, postInfo, position) -> {
-            int floor = Integer.parseInt(dataBean.getPost().getFloor());
+            if (!canReply()) return;
+            int floor = ReadingContent.number(dataBean.getPost().getFloor());
             int pn = floor - (floor % 30);
             ThreadContentBean.UserInfoBean userInfoBean = postInfo.getAuthor();
             mContext.startActivity(new Intent(mContext, ReplyActivity.class)
@@ -100,13 +104,29 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
 
     public void setData(SubFloorListBean data) {
         dataBean = data;
-        data.getSubPostList().add(0, data.getPost());
-        setNewData(data.getSubPostList());
+        ids.clear();
+        setNewData(rows(data, true));
     }
 
     public void addData(SubFloorListBean data) {
         dataBean = data;
-        setLoadMoreData(data.getSubPostList());
+        setLoadMoreData(rows(data, false));
+    }
+
+    private List<SubFloorListBean.PostInfo> rows(SubFloorListBean data, boolean first) {
+        List<SubFloorListBean.PostInfo> rows = new ArrayList<>();
+        if (first && ids.add(data.getPost().getId())) rows.add(data.getPost());
+        if (data.getSubPostList() != null) {
+            for (SubFloorListBean.PostInfo item : data.getSubPostList()) {
+                if (item != null && ids.add(item.getId())) rows.add(item);
+            }
+        }
+        return rows;
+    }
+
+    private boolean canReply() {
+        return dataBean.getAnti() != null && dataBean.getForum() != null &&
+                AccountUtil.getLoginInfo(mContext) != null;
     }
 
     private void showMenu(SubFloorListBean.PostInfo postInfo, int position) {
@@ -115,7 +135,8 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
                 .setOnNavigationItemSelectedListener(item -> {
                     switch (item.getItemId()) {
                         case R.id.menu_reply:
-                            int floor = Integer.parseInt(dataBean.getPost().getFloor());
+                            if (!canReply()) return false;
+                            int floor = ReadingContent.number(dataBean.getPost().getFloor());
                             int pn = floor - (floor % 30);
                             String replyData = new ReplyInfoBean(dataBean.getThread().getId(),
                                     dataBean.getForum().getId(),
@@ -126,16 +147,18 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
                                     dataBean.getPost().getFloor(),
                                     userInfoBean != null ? userInfoBean.getNameShow() : "",
                                     AccountUtil.getLoginInfo(mContext).getNameShow()).setPn(String.valueOf(pn)).toString();
-                            Log.i(TAG, "convert: " + replyData);
                             mContext.startActivity(new Intent(mContext, ReplyActivity.class)
                                     .putExtra("data", replyData));
                             return true;
                         case R.id.menu_report:
+                            if (dataBean.getForum() == null) return false;
                             navigationHelper.navigationByData(NavigationHelper.ACTION_URL, mContext.getString(R.string.url_post_report, dataBean.getForum().getId(), dataBean.getThread().getId(), postInfo.getId()));
                             return true;
                         case R.id.menu_copy:
+                            if (postInfo.getContent() == null) return false;
                             StringBuilder stringBuilder = new StringBuilder();
                             for (ThreadContentBean.ContentBean contentBean : postInfo.getContent()) {
+                                if (!ReadingContent.usable(contentBean)) continue;
                                 switch (contentBean.getType()) {
                                     case "2":
                                         contentBean.setText("#(" + contentBean.getC() + ")");
@@ -155,7 +178,7 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
                             Util.showCopyDialog((BaseActivity) mContext, stringBuilder.toString(), postInfo.getId());
                             return true;
                         case R.id.menu_delete:
-                            if (TextUtils.equals(AccountUtil.getLoginInfo(mContext).getUid(), postInfo.getAuthor().getId())) {
+                            if (canReply() && postInfo.getAuthor() != null && TextUtils.equals(AccountUtil.getLoginInfo(mContext).getUid(), postInfo.getAuthor().getId())) {
                                 ConfirmDialogFragment.newInstance(mContext.getString(R.string.title_dialog_del_post))
                                         .setOnConfirmListener(() -> {
                                             TiebaApi.getInstance()
@@ -180,7 +203,7 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
                     return false;
                 })
                 .setInitMenuCallback(menu -> {
-                    if (TextUtils.equals(AccountUtil.getLoginInfo(mContext).getUid(), postInfo.getAuthor().getId())) {
+                    if (canReply() && postInfo.getAuthor() != null && TextUtils.equals(AccountUtil.getLoginInfo(mContext).getUid(), postInfo.getAuthor().getId())) {
                         menu.findItem(R.id.menu_delete).setVisible(true);
                     }
                 })
@@ -201,7 +224,7 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
         });
         holder.setOnClickListener(R.id.thread_list_item_reply, view -> showMenu(data, position));
         holder.setText(R.id.thread_list_item_user_name, userInfoBean == null ? "" : StringUtil.getUsernameString(mContext, userInfoBean.getName(), userInfoBean.getNameShow()));
-        holder.setText(R.id.thread_list_item_user_time, String.valueOf(DateUtils.getRelativeTimeSpanString(Long.valueOf(data.getTime()) * 1000L)));
+        holder.setText(R.id.thread_list_item_user_time, ReadingIds.valid(data.getTime()) ? DateUtils.getRelativeTimeSpanString(Long.parseLong(data.getTime()) * 1000L).toString() : "");
         if (userInfoBean != null) {
             String levelId = userInfoBean.getLevelId() == null || TextUtils.isEmpty(userInfoBean.getLevelId()) ? "?" : userInfoBean.getLevelId();
             ThemeUtil.setChipThemeByLevel(levelId,
@@ -213,6 +236,10 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
                 NavigationHelper.toUserSpaceWithAnim(mContext, userInfoBean.getId(), StringUtil.getAvatarUrl(userInfoBean.getPortrait()), view);
             });
             ImageUtil.load(holder.getView(R.id.thread_list_item_user_avatar), ImageUtil.LOAD_TYPE_AVATAR, userInfoBean.getPortrait());
+        } else {
+            holder.setText(R.id.thread_list_item_user_level, "");
+            holder.getView(R.id.thread_list_item_user_avatar).setOnClickListener(null);
+            ImageUtil.load(holder.getView(R.id.thread_list_item_user_avatar), ImageUtil.LOAD_TYPE_AVATAR, "");
         }
         holder.setVisibility(R.id.thread_list_item_content_title, View.GONE);
         initContentView(holder, data);
@@ -273,21 +300,8 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
         if (!contentBean.getType().equals("3") && !contentBean.getType().equals("5")) {
             return defaultLayoutParams;
         }
-        float widthFloat, heightFloat;
-        if (contentBean.getType().equals("3") || contentBean.getType().equals("20")) {
-            String[] strings = contentBean.getBsize().split(",");
-            widthFloat = Float.parseFloat(strings[0]);
-            heightFloat = Float.parseFloat(strings[1]);
-            heightFloat *= this.maxWidth / widthFloat;
-            widthFloat = this.maxWidth;
-        } else {
-            float width = Float.parseFloat(contentBean.getWidth());
-            widthFloat = this.maxWidth;
-            heightFloat = Float.parseFloat(contentBean.getHeight());
-            heightFloat *= widthFloat / width;
-        }
-        int width = Math.round(widthFloat);
-        int height = Math.round(heightFloat);
+        int width = Math.round(maxWidth);
+        int height = ReadingContent.mediaHeight(contentBean, width);
         LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(width, height);
         layoutParams.gravity = Gravity.CENTER_HORIZONTAL;
         layoutParams.setMargins(0, 8, 0, 8);
@@ -299,6 +313,9 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
     }
 
     private CharSequence getLinkContent(CharSequence oldContent, CharSequence newContent, String url) {
+        if (TextUtils.isEmpty(url) || url.trim().isEmpty()) {
+            return new SpannableStringBuilder(oldContent).append(newContent);
+        }
         int start = oldContent.length();
         int end = start + newContent.length();
         SpannableStringBuilder spannableStringBuilder = new SpannableStringBuilder(oldContent);
@@ -343,6 +360,7 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
     }
 
     private CharSequence getUserContent(CharSequence oldContent, CharSequence newContent, String uid) {
+        if (!ReadingIds.valid(uid)) return new SpannableStringBuilder(oldContent).append(newContent);
         int start = oldContent.length();
         int end = start + newContent.length();
         SpannableStringBuilder spannableStringBuilder = new SpannableStringBuilder(oldContent);
@@ -353,7 +371,10 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
 
     private List<View> getContentViews(SubFloorListBean.PostInfo postListItemBean) {
         List<View> views = new ArrayList<>();
+        if (postListItemBean.getContent() == null) return views;
+        PostPictures pictures = null;
         for (ThreadContentBean.ContentBean contentBean : postListItemBean.getContent()) {
+            if (!ReadingContent.usable(contentBean)) continue;
             switch (contentBean.getType()) {
                 case "0":
                 case "9": {
@@ -383,16 +404,14 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
                     }
                     break;
                 case "3":
-                    ImageView imageView = new ImageView(mContext);
+                    if (pictures == null) {
+                        pictures = new PostPictures(mContext);
+                        pictures.add(postListItemBean.getContent());
+                    }
+                    MarkedImageView imageView = new MarkedImageView(mContext);
                     imageView.setLayoutParams(getLayoutParams(contentBean));
                     imageView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-                    ImageUtil.load(imageView, ImageUtil.LOAD_TYPE_SMALL_PIC, contentBean.getSrc());
-                    List<PhotoViewBean> photoViewBeans = new ArrayList<>();
-                    photoViewBeans.add(new PhotoViewBean(ImageUtil.getNonNullString(contentBean.getSrc(), contentBean.getOriginSrc()),
-                            ImageUtil.getNonNullString(contentBean.getOriginSrc(), contentBean.getSrc()),
-                            "1".equals(contentBean.isLongPic())));
-                    ImageUtil.initImageView(imageView, photoViewBeans, 0);
-                    views.add(imageView);
+                    if (pictures.bind(imageView, contentBean, null, false)) views.add(imageView);
                     break;
                 case "4":
                     if (appendUserToLastTextView(views, contentBean.getText(), contentBean.getUid())) {
@@ -403,11 +422,11 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
                     }
                     break;
                 case "10":
-                    String voiceUrl = "http://c.tieba.baidu.com/c/p/voice?voice_md5=" + contentBean.getVoiceMD5() + "&play_from=pb_voice_play";
+                    String voiceUrl = "https://tiebac.baidu.com/c/p/voice?voice_md5=" + contentBean.getVoiceMD5() + "&play_from=pb_voice_play";
                     VoicePlayerView voicePlayerView = new VoicePlayerView(mContext);
                     voicePlayerView.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                     //voicePlayerView.setMini(false);
-                    voicePlayerView.setDuration(Integer.valueOf(contentBean.getDuringTime()));
+                    voicePlayerView.setDuration(ReadingContent.number(contentBean.getDuringTime()));
                     voicePlayerView.setUrl(voiceUrl);
                     views.add(voicePlayerView);
                     break;
@@ -419,6 +438,13 @@ public class RecyclerFloorAdapter extends CommonBaseAdapter<SubFloorListBean.Pos
     private void initContentView(ViewHolder viewHolder, SubFloorListBean.PostInfo postListItemBean) {
         MyLinearLayout myLinearLayout = viewHolder.getView(R.id.thread_list_item_content_content);
         myLinearLayout.removeAllViews();
-        myLinearLayout.addViews(getContentViews(postListItemBean));
+        List<View> views = getContentViews(postListItemBean);
+        if (views.isEmpty()) {
+            TextView placeholder = createTextView(TEXT_VIEW_TYPE_CONTENT);
+            placeholder.setLayoutParams(defaultLayoutParams);
+            placeholder.setText(R.string.reading_unavailable_content);
+            views.add(placeholder);
+        }
+        myLinearLayout.addViews(views);
     }
 }

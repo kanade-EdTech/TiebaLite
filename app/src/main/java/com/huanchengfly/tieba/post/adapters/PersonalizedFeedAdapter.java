@@ -256,7 +256,8 @@ public class PersonalizedFeedAdapter extends MultiBaseAdapter<PersonalizedBean.T
                     break;
                 }
                 VideoPlayerStandard videoPlayerStandard = viewHolder.getView(R.id.forum_item_content_video);
-                videoPlayerStandard.setLayoutParams(getLayoutParams((RelativeLayout.LayoutParams) videoPlayerStandard.getLayoutParams()));
+                View container = viewHolder.getView(R.id.forum_item_video_container);
+                container.setLayoutParams(getLayoutParams((RelativeLayout.LayoutParams) container.getLayoutParams()));
                 videoPlayerStandard.setUp(threadBean.getVideoInfo().getVideoUrl(), "");
                 ImageUtil.load(videoPlayerStandard.posterImageView, ImageUtil.LOAD_TYPE_SMALL_PIC, threadBean.getVideoInfo().getThumbnailUrl(), true);
                 break;

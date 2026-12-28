@@ -3,6 +3,7 @@ package com.huanchengfly.tieba.post.fragments;
 
 import android.graphics.Color;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -19,6 +20,7 @@ import com.google.android.material.snackbar.Snackbar;
 import com.huanchengfly.tieba.post.api.TiebaApi;
 import com.huanchengfly.tieba.post.api.models.CommonResponse;
 import com.huanchengfly.tieba.post.api.models.ThreadStoreBean;
+import com.huanchengfly.tieba.post.reading.StoredThreadPages;
 import com.huanchengfly.tieba.post.R;
 import com.huanchengfly.tieba.post.adapters.ThreadStoreAdapter;
 import com.huanchengfly.tieba.post.components.MyLinearLayoutManager;
@@ -33,7 +35,6 @@ import com.huanchengfly.tieba.post.utils.Util;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 import retrofit2.Call;
@@ -46,9 +47,8 @@ public class ThreadStoreFragment extends BaseFragment {
     private RecyclerView recyclerView;
     private ThreadStoreAdapter threadStoreAdapter;
     private SwipeRefreshLayout refreshLayout;
-    private int page = 0;
-    private boolean hasMore = true;
-    private String tbs;
+    private StoredThreadPages pages;
+    private String owner;
 
     public ThreadStoreFragment() {
     }
@@ -57,8 +57,6 @@ public class ThreadStoreFragment extends BaseFragment {
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         navigationHelper = NavigationHelper.newInstance(getAttachContext());
-        Account account = AccountUtil.getLoginInfo(getAttachContext());
-        if (account != null) tbs = account.getTbs();
     }
 
     @Override
@@ -72,7 +70,6 @@ public class ThreadStoreFragment extends BaseFragment {
                              Bundle savedInstanceState) {
         View contentView = super.onCreateView(inflater, container, savedInstanceState);
         refreshLayout = contentView.findViewById(R.id.thread_store_refresh_layout);
-        refreshLayout.setOnRefreshListener(this::refresh);
         ThemeUtil.setThemeForSwipeRefreshLayout(refreshLayout);
         recyclerView = contentView.findViewById(R.id.thread_store_recycler_view);
         recyclerView.setLayoutManager(new MyLinearLayoutManager(getAttachContext()));
@@ -81,8 +78,16 @@ public class ThreadStoreFragment extends BaseFragment {
         threadStoreAdapter.setLoadingView(R.layout.layout_footer_loading);
         threadStoreAdapter.setLoadEndView(R.layout.layout_footer_loadend);
         threadStoreAdapter.setLoadFailedView(R.layout.layout_footer_load_failed);
-        threadStoreAdapter.setOnLoadMoreListener(this::loadMore);
+        owner = AccountUtil.getUid(getAttachContext());
+        pages = new StoredThreadPages(recyclerView, refreshLayout, threadStoreAdapter);
+        refreshLayout.setOnRefreshListener(pages::refresh);
+        threadStoreAdapter.openAutoLoadMore();
+        threadStoreAdapter.setOnLoadMoreListener(pages::loadMore);
         threadStoreAdapter.setOnItemClickListener((viewHolder, threadStoreInfo, i) -> {
+            if ("1".equals(threadStoreInfo.isDeleted())) {
+                Toast.makeText(getAttachContext(), R.string.tip_store_deleted, Toast.LENGTH_SHORT).show();
+                return;
+            }
             Map<String, String> map = new HashMap<>();
             map.put("tid", threadStoreInfo.getThreadId());
             map.put("pid", threadStoreInfo.getMarkPid());
@@ -108,6 +113,8 @@ public class ThreadStoreFragment extends BaseFragment {
 
             @Override
             public int getMovementFlags(@NonNull RecyclerView recyclerView, @NonNull RecyclerView.ViewHolder viewHolder) {
+                int position = viewHolder.getAdapterPosition();
+                if (position < 0 || position >= threadStoreAdapter.getDataCount()) return 0;
                 int dragFlags = 0, swiped = ItemTouchHelper.RIGHT | ItemTouchHelper.LEFT;
                 return makeMovementFlags(dragFlags, swiped);
             }
@@ -120,6 +127,9 @@ public class ThreadStoreFragment extends BaseFragment {
             @Override
             public void onSwiped(@NonNull RecyclerView.ViewHolder viewHolder, int direction) {
                 int position = viewHolder.getAdapterPosition();
+                if (position < 0 || position >= threadStoreAdapter.getDataCount()) return;
+                String accountId = owner;
+                ThreadStoreAdapter adapter = threadStoreAdapter;
                 ThreadStoreBean.ThreadStoreInfo threadStoreInfo = threadStoreAdapter.getData(position);
                 threadStoreAdapter.remove(position);
                 Util.createSnackbar(recyclerView, R.string.toast_deleted, Snackbar.LENGTH_LONG)
@@ -127,92 +137,69 @@ public class ThreadStoreFragment extends BaseFragment {
                             @Override
                             public void onDismissed(Snackbar snackbar, int event) {
                                 if (event != DISMISS_EVENT_ACTION) {
+                                    Account account = AccountUtil.getLoginInfo(getAttachContext());
+                                    if (account == null || !TextUtils.equals(accountId, account.getUid())
+                                            || TextUtils.isEmpty(account.getTbs())) {
+                                        restore(accountId, adapter, threadStoreInfo, position, true);
+                                        return;
+                                    }
                                     TiebaApi.getInstance()
-                                            .removeStore(threadStoreInfo.getThreadId(), tbs)
+                                            .removeStore(threadStoreInfo.getThreadId(), account.getTbs())
                                             .enqueue(new Callback<CommonResponse>() {
                                                 @Override
                                                 public void onResponse(@NotNull Call<CommonResponse> call, @NotNull Response<CommonResponse> response) {
+                                                    CommonResponse result = response.body();
+                                                    if (!response.isSuccessful() || result == null || !Integer.valueOf(0).equals(result.getErrorCode())) {
+                                                        restore(accountId, adapter, threadStoreInfo, position, true);
+                                                    }
                                                 }
 
                                                 @Override
                                                 public void onFailure(@NotNull Call<CommonResponse> call, @NotNull Throwable t) {
-                                                    Toast.makeText(getAttachContext(), getAttachContext().getString(R.string.toast_delete_error, t.getMessage()), Toast.LENGTH_SHORT).show();
-                                                    threadStoreAdapter.insert(threadStoreInfo, position);
+                                                    restore(accountId, adapter, threadStoreInfo, position, true);
                                                 }
                                             });
                                 }
                             }
-                        }).setAction(R.string.button_undo, mView -> threadStoreAdapter.insert(threadStoreInfo, position)).show();
+                        }).setAction(R.string.button_undo, mView -> restore(accountId, adapter, threadStoreInfo, position, false)).show();
             }
         });
         mItemTouchHelper.attachToRecyclerView(recyclerView);
         recyclerView.setAdapter(threadStoreAdapter);
+        pages.refresh();
         return contentView;
     }
 
+    private void restore(String accountId, ThreadStoreAdapter adapter, ThreadStoreBean.ThreadStoreInfo item,
+                         int position, boolean failed) {
+        if (adapter != threadStoreAdapter || !isAdded() || !TextUtils.equals(accountId, owner)) return;
+        for (ThreadStoreBean.ThreadStoreInfo existing : adapter.getAllData()) {
+            if (item.getThreadId().equals(existing.getThreadId())) return;
+        }
+        adapter.insert(item, Math.min(position, adapter.getDataCount()));
+        if (failed) Toast.makeText(getAttachContext(), R.string.store_remove_failed, Toast.LENGTH_SHORT).show();
+    }
+
     @Override
-    protected void onFragmentFirstVisible() {
-        refresh();
+    public void onResume() {
+        super.onResume();
+        String current = AccountUtil.getUid(getAttachContext());
+        if (!TextUtils.equals(owner, current)) {
+            owner = current;
+            pages.clear();
+            threadStoreAdapter.setNewData(java.util.Collections.emptyList());
+            pages.refresh();
+        }
     }
 
-    private void refresh() {
-        refreshLayout.setRefreshing(true);
-        page = 0;
-        TiebaApi.getInstance()
-                .threadStore(page, 20)
-                .enqueue(new Callback<ThreadStoreBean>() {
-                    @Override
-                    public void onResponse(@NotNull Call<ThreadStoreBean> call, @NotNull Response<ThreadStoreBean> response) {
-                        ThreadStoreBean data = response.body();
-                        refreshLayout.setRefreshing(false);
-                        List<ThreadStoreBean.ThreadStoreInfo> storeInfoList = data.getStoreThread();
-                        if (storeInfoList == null) {
-                            return;
-                        }
-                        threadStoreAdapter.reset();
-                        threadStoreAdapter.setNewData(storeInfoList);
-                        hasMore = storeInfoList.size() > 0;
-                        if (!hasMore) {
-                            threadStoreAdapter.loadEnd();
-                        }
-                    }
-
-                    @Override
-                    public void onFailure(@NotNull Call<ThreadStoreBean> call, @NotNull Throwable t) {
-                        refreshLayout.setRefreshing(false);
-                    }
-                });
-    }
-
-    private void loadMore(boolean isReload) {
-        if (!isReload) {
-            page += 1;
-        }
-        if (!hasMore) {
-            return;
-        }
-        TiebaApi.getInstance()
-                .threadStore(page, 20)
-                .enqueue(new Callback<ThreadStoreBean>() {
-                    @Override
-                    public void onResponse(@NotNull Call<ThreadStoreBean> call, @NotNull Response<ThreadStoreBean> response) {
-                        ThreadStoreBean data = response.body();
-                        List<ThreadStoreBean.ThreadStoreInfo> storeInfoList = data.getStoreThread();
-                        if (storeInfoList == null) {
-                            return;
-                        }
-                        threadStoreAdapter.setLoadMoreData(storeInfoList);
-                        hasMore = storeInfoList.size() > 0;
-                        if (!hasMore) {
-                            threadStoreAdapter.loadEnd();
-                        }
-                    }
-
-                    @Override
-                    public void onFailure(@NotNull Call<ThreadStoreBean> call, @NotNull Throwable t) {
-                        threadStoreAdapter.loadFailed();
-                        Toast.makeText(getAttachContext(), t.getMessage(), Toast.LENGTH_SHORT).show();
-                    }
-                });
+    @Override
+    public void onDestroyView() {
+        pages.clear();
+        recyclerView.setAdapter(null);
+        pages = null;
+        threadStoreAdapter = null;
+        recyclerView = null;
+        refreshLayout = null;
+        super.onDestroyView();
     }
 }

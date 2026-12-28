@@ -45,8 +45,6 @@ open class AppPreferencesUtils(context: Context) {
 
     var radius by SharedPreferenceDelegates.int(defaultValue = 8)
 
-    var signDay by SharedPreferenceDelegates.int(defaultValue = -1, key = "sign_day")
-
     var showBothUsernameAndNickname by SharedPreferenceDelegates.boolean(defaultValue = false, key = "show_both_username_and_nickname")
 
     var showShortcutInThread by SharedPreferenceDelegates.boolean(defaultValue = true)
